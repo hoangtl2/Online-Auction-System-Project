@@ -363,14 +363,14 @@ public class ServerApp {
 
     public static void broadcast(Response response) {
         for (ClientHandler client : clients) {
-            client.sendResponse(response);
+            client.sendBroadcast(response);
         }
     }
 
     public static void broadcastAuctionUpdate(Object updatedData, String message) {
         Response response = new Response(StatusType.SUCCESS, message, updatedData);
         for (ClientHandler client : clients) {
-            client.sendResponse(response);
+            client.sendBroadcast(response);
         }
     }
 

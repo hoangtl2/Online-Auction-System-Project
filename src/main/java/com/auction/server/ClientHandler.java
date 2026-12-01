@@ -33,6 +33,8 @@ public class ClientHandler implements Runnable {
     private final Socket socket;
     private ObjectOutputStream out;
     private ObjectInputStream in;
+    private volatile User authenticatedUser;
+    private long sessionVersion;
 
     public ClientHandler(Socket socket) {
         this.socket = socket;
@@ -79,13 +81,50 @@ public class ClientHandler implements Runnable {
         }
     }
 
-    private Response processRequest(Request request) {
+    private boolean hasActiveSession(User user) {
+        return user != null && !user.isBanned() && sessionVersion == user.getSessionVersion();
+    }
+
+    void sendBroadcast(Response response) {
+        User user = authenticatedUser;
+        if (hasActiveSession(user) || (user != null
+                && ("FORCE_LOGOUT|" + user.getUserName()).equals(response.getMessage()))) {
+            sendResponse(response);
+        }
+    }
+
+    private boolean canPerform(User user, ActionType action) {
+        return switch (action) {
+            case GET_USER_LIST, BAN_USER, APPROVE_AUCTION, REJECT_AUCTION -> user instanceof Admin;
+            case CREATE_AUCTION -> user instanceof Seller;
+            case CANCEL_AUCTION -> user instanceof Seller || user instanceof Admin;
+            case PLACE_BID, SET_AUTOBID -> user instanceof Bidder;
+            case DEPOSIT, WITHDRAW -> user instanceof Bidder || user instanceof Seller;
+            case GET_AUCTION_LIST, UPDATE_PROFILE -> true;
+            default -> false;
+        };
+    }
+
+    private Response forbidden() {
+        return new Response(StatusType.ERROR, "Bạn không có quyền thực hiện thao tác này.", null);
+    }
+
+    Response processRequest(Request request) {
+        if (request == null || request.getAction() == null) return forbidden();
         ActionType action = request.getAction();
+        User actor = authenticatedUser;
+        if (action != ActionType.LOGIN && action != ActionType.REGISTER && action != ActionType.LOGOUT) {
+            if (!hasActiveSession(actor)) {
+                return new Response(StatusType.ERROR, "Vui lòng đăng nhập lại.", null);
+            }
+            if (!canPerform(actor, action)) return forbidden();
+        }
 
         switch (action) {
 
             // ─── ĐĂNG NHẬP ────────────────────────────────────────────────────
             case LOGIN:
+                authenticatedUser = null;
                 try {
                     String loginData = (String) request.getPayload();
                     String[] credentials = loginData.split("\\|");
@@ -95,12 +134,16 @@ public class ClientHandler implements Runnable {
                     String username = credentials[0];
                     String password = credentials[1];
 
-                    if (UserManager.getInstance().authenticate(username, password)) {
-                        User loggedInUser = UserManager.getInstance().getUser(username);
-                        return new Response(StatusType.SUCCESS, "Đăng nhập thành công!", loggedInUser);
-                    } else {
+                    User user = UserManager.getInstance().getUser(username);
+                    if (user == null) {
                         return new Response(StatusType.ERROR, "Sai tài khoản hoặc mật khẩu!", null);
                     }
+                    synchronized (user) {
+                        user.login(password);
+                        sessionVersion = user.getSessionVersion();
+                        authenticatedUser = user;
+                    }
+                    return new Response(StatusType.SUCCESS, "Đăng nhập thành công!", user);
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, e.getMessage(), null);
                 }
@@ -161,8 +204,8 @@ public class ClientHandler implements Runnable {
                                 "Phiên đấu giá không ở trạng thái có thể đặt giá. Trạng thái: " + auction.getStatus(), null);
                     }
 
-                    Bidder realBidder = (Bidder) UserManager.getInstance().getUser(bidData.getUsername());
-                    if (realBidder == null) {
+                    Bidder realBidder = (Bidder) actor;
+                    if (!realBidder.getUserName().equals(bidData.getUsername())) {
                         return new Response(StatusType.ERROR, "Tài khoản không hợp lệ.", null);
                     }
 
@@ -198,7 +241,12 @@ public class ClientHandler implements Runnable {
                 // ─── TẠO PHIÊN ĐẤU GIÁ ─────────────────────────────────────────
             case CREATE_AUCTION:
                 try {
-                    Auction newAuction = (Auction) request.getPayload();
+                    Auction submitted = (Auction) request.getPayload();
+                    if (submitted.getSeller() == null || !actor.getId().equals(submitted.getSeller().getId())) {
+                        return forbidden();
+                    }
+                    Auction newAuction = new Auction(submitted.getItem(), (Seller) actor,
+                            submitted.getStartTime(), submitted.getEndTime());
 
                     // FIX: Thêm vào RAM list trước khi broadcast
                     AuctionManager.getInstance().getAllAuctions().add(newAuction);
@@ -256,6 +304,11 @@ public class ClientHandler implements Runnable {
                             // FIX #8: Hủy/reset TẤT CẢ phiên mà bidder đã tham gia (qua bidHistory)
                             List<Auction> bannedBidderAuctions = AuctionManager.getInstance().getAllAuctions();
                             for (Auction a : bannedBidderAuctions) {
+                                synchronized (a) {
+                                    a.getAutoBidRules().stream()
+                                            .filter(rule -> rule.getBidder().getId().equals(bannedBidder.getId()))
+                                            .forEach(rule -> rule.setActive(false));
+                                }
                                 if (a.getStatus() != AuctionStatus.RUNNING
                                         && a.getStatus() != AuctionStatus.OPEN
                                         && a.getStatus() != AuctionStatus.APPROVED) continue;
@@ -324,11 +377,13 @@ public class ClientHandler implements Runnable {
                     Auction auctionToCancel = AuctionManager.getInstance().getAuctionById(targetAuctionId);
 
                     if (auctionToCancel != null) {
+                        if (!auctionToCancel.cancelAuction(actor, "")) {
+                            return forbidden();
+                        }
                         // FIX: Hoàn tiền cho bidder đang thắng (nếu có) trước khi hủy
                         Bidder refundedBidder = auctionToCancel.getHighestBidder();
                         auctionToCancel.refundOnCancel();
 
-                        auctionToCancel.setStatus(AuctionStatus.CANCELED);
                         AuctionManager.getInstance().updateAuction(auctionToCancel);
                         ServerApp.getAuctionDAO().saveDataToFile();
                         ServerApp.getUserDAO().saveDataToFile();
@@ -448,11 +503,8 @@ public class ClientHandler implements Runnable {
                         return new Response(StatusType.ERROR, "Phiên đấu giá không tồn tại.", null);
                     }
 
-                    Bidder abBidder = (Bidder) UserManager.getInstance()
-                            .getUser(abPayload.getBidderId());
-                    if (abBidder == null) {
-                        return new Response(StatusType.ERROR, "Tài khoản Bidder không hợp lệ.", null);
-                    }
+                    Bidder abBidder = (Bidder) actor;
+                    if (!actor.getUserName().equals(abPayload.getBidderId())) return forbidden();
 
                     if (abPayload.isEnable()) {
                         // BẬT AutoBid: đăng ký rule vào phiên
@@ -525,8 +577,8 @@ public class ClientHandler implements Runnable {
                     String targetUser = parts[0];
                     double amount = Double.parseDouble(parts[1]);
 
-                    User user = UserManager.getInstance().getUser(targetUser);
-                    if (user instanceof Bidder bidder) {
+                    if (!actor.getUserName().equals(targetUser)) return forbidden();
+                    if (actor instanceof Bidder bidder) {
                         double newBalance = bidder.getBalance() + amount;
                         bidder.setBalance(newBalance);
                         // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
@@ -536,7 +588,7 @@ public class ClientHandler implements Runnable {
                         ServerApp.getUserDAO().saveDataToFile();
                         // Trả về WalletTransaction để client không cần tự tạo nữa
                         return new Response(StatusType.SUCCESS, "Nạp tiền thành công!", wt);
-                    } else if (user instanceof Seller seller) {
+                    } else if (actor instanceof Seller seller) {
                         double newBalance = seller.getBalance() + amount;
                         seller.setBalance(newBalance);
                         // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
@@ -563,8 +615,8 @@ public class ClientHandler implements Runnable {
                     String targetUser = parts[0];
                     double amount = Double.parseDouble(parts[1]);
 
-                    User user = UserManager.getInstance().getUser(targetUser);
-                    if (user instanceof Bidder bidder) {
+                    if (!actor.getUserName().equals(targetUser)) return forbidden();
+                    if (actor instanceof Bidder bidder) {
                         if (bidder.getBalance() < amount) {
                             return new Response(StatusType.ERROR, "Số dư không đủ để rút tiền!", null);
                         }
@@ -576,7 +628,7 @@ public class ClientHandler implements Runnable {
                         bidder.addWalletTransaction(wt);
                         ServerApp.getUserDAO().saveDataToFile();
                         return new Response(StatusType.SUCCESS, "Rút tiền thành công!", wt);
-                    } else if (user instanceof Seller seller) {
+                    } else if (actor instanceof Seller seller) {
                         if (seller.getBalance() < amount) {
                             return new Response(StatusType.ERROR, "Số dư không đủ để rút tiền!", null);
                         }
@@ -608,10 +660,8 @@ public class ClientHandler implements Runnable {
                     String newEmail    = parts[1];
                     String newPassword = parts[2];
 
-                    User user = UserManager.getInstance().getUser(username);
-                    if (user == null) {
-                        return new Response(StatusType.ERROR, "Không tìm thấy tài khoản.", null);
-                    }
+                    if (!actor.getUserName().equals(username)) return forbidden();
+                    User user = actor;
                     boolean emailUpdated = false;
                     if (!newEmail.isEmpty()) {
                         user.setEmail(newEmail);
@@ -631,7 +681,8 @@ public class ClientHandler implements Runnable {
 
                 // ─── ĐĂNG XUẤT ────────────────────────────────────────────────────
             case LOGOUT:
-                return new Response(StatusType.SUCCESS, "Đã đăng xuất", null);
+                authenticatedUser = null;
+                return new Response(StatusType.SUCCESS, Response.LOGGED_OUT, null);
 
             default:
                 return new Response(StatusType.ERROR, "Server không hỗ trợ hành động này.", null);

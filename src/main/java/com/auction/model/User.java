@@ -12,7 +12,8 @@ public abstract class User extends Entity implements Serializable {
     // Fields
     private String userName, email;
     private String passWord;  // Lưu dưới dạng hash SHA-256 (đã sửa level 1)
-    private boolean isBanned;
+    private volatile boolean isBanned;
+    private transient volatile long sessionVersion;
 
     // Constructor
     public User(String userName, String passWord, String email){
@@ -69,7 +70,12 @@ public abstract class User extends Entity implements Serializable {
         return isBanned;
     }
 
-    public void setBanned(boolean banned) {
+    public long getSessionVersion() {
+        return sessionVersion;
+    }
+
+    public synchronized void setBanned(boolean banned) {
+        if (banned && !isBanned) sessionVersion++;
         isBanned = banned;
     }
 
