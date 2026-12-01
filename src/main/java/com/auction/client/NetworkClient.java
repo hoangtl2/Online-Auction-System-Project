@@ -1,6 +1,11 @@
 package com.auction.client;
 
+import com.auction.model.Auction;
+import com.auction.protocol.AccountProfile;
+import com.auction.protocol.AccountSummary;
+import com.auction.protocol.AuctionView;
 import com.auction.protocol.ActionType;
+import java.util.List;
 import com.auction.protocol.Request;
 import com.auction.protocol.Response;
 import com.auction.protocol.StatusType;
@@ -178,11 +183,25 @@ public class NetworkClient {
 
     // ─── Listen Thread ───────────────────────────────────────────────────────
 
+    static Response forDisplay(Response response) {
+        Object data = response.getData();
+        if (data instanceof AccountProfile profile) {
+            data = profile.toUser();
+        } else if (data instanceof List<?> rows && !rows.isEmpty()) {
+            if (rows.get(0) instanceof AuctionView) {
+                data = rows.stream().map(AuctionView.class::cast).map(Auction::fromView).toList();
+            } else if (rows.get(0) instanceof AccountSummary) {
+                data = rows.stream().map(AccountSummary.class::cast).map(AccountSummary::toUser).toList();
+            }
+        }
+        return new Response(response.getStatus(), response.getMessage(), data);
+    }
+
     private void startListening() {
         Thread listenThread = new Thread(() -> {
             while (socket != null && !socket.isClosed()) {
                 try {
-                    Response response = (Response) in.readObject();
+                    Response response = forDisplay((Response) in.readObject());
                     if (Response.LOGGED_OUT.equals(response.getMessage())) continue;
 
                     // Dispatch đến TẤT CẢ listeners (không chỉ 1)

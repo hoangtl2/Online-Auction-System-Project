@@ -13,10 +13,14 @@ public class BidTransaction implements Serializable{
     private LocalDateTime timestamp;
 
     public BidTransaction(Auction auction,Bidder bidder,double bidAmount){
+        this(auction, bidder, bidAmount, LocalDateTime.now());
+    }
+
+    public BidTransaction(Auction auction, Bidder bidder, double bidAmount, LocalDateTime timestamp) {
         this.auction = auction;
         this.bidder = bidder;
         this.bidAmount = bidAmount;
-        this.timestamp = LocalDateTime.now();
+        this.timestamp = timestamp;
     }
     public Auction getAuction(){ 
         return this.auction;

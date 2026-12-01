@@ -62,7 +62,7 @@ public class AuctionListController {
             Platform.runLater(() -> {
                 if (response.getStatus() == StatusType.SUCCESS && response.getData() instanceof List) {
                     List<?> data = (List<?>) response.getData();
-                    if (!data.isEmpty() && data.get(0) instanceof Auction) {
+                    if (data.isEmpty() || data.get(0) instanceof Auction) {
                         allAuctions = (List<Auction>) data;
                         applyFilter();
                     }

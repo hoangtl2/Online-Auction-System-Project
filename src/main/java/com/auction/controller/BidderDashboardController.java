@@ -193,8 +193,7 @@ public class BidderDashboardController {
         Object data = response.getData();
 
         // FIX: Nhận bất kỳ response nào có data là List<Auction> → cập nhật ngay
-        if (data instanceof List<?> dataList && !dataList.isEmpty()
-                && dataList.get(0) instanceof Auction) {
+        if (data instanceof List<?> dataList && (dataList.isEmpty() || dataList.get(0) instanceof Auction)) {
             auctionData.setAll((List<Auction>) dataList);
 
             // FIX: Đếm RUNNING + APPROVED cho số liệu thị trường

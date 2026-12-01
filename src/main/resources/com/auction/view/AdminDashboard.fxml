@@ -203,7 +203,6 @@
                                     <TableColumn fx:id="userNameCol" prefWidth="190.0" text="TÊN ĐĂNG NHẬP" />
                                     <TableColumn fx:id="userEmailCol" prefWidth="200.0" text="EMAIL" />
                                     <TableColumn fx:id="userRoleCol" prefWidth="156.0" text="VAI TRÒ" />
-                                    <TableColumn fx:id="userBalanceCol" prefWidth="160.0" text="SỐ DƯ" />
                                     <TableColumn fx:id="userStatusCol" prefWidth="160.0" text="TRẠNG THÁI" />
                                     <TableColumn fx:id="userActionCol" prefWidth="157.5999755859375" text="HÀNH ĐỘNG" />
                                 </columns>

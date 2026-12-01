@@ -751,24 +751,25 @@ public class AuctionDetailController {
                 if ("AUCTION_CANCELED".equals(msg) && response.getData() instanceof List) {
                     @SuppressWarnings("unchecked")
                     List<Auction> list = (List<Auction>) response.getData();
-                    list.stream()
+                    Auction visible = list.stream()
                             .filter(a -> a.getAuctionId().equals(currentAuction.getAuctionId()))
-                            .findFirst()
-                            .ifPresent(canceled -> {
-                                currentAuction = canceled;
-                                updateUI();
-                                if (countdownTimeline != null) countdownTimeline.stop();
-                                if (lblTimeLeft != null) {
-                                    lblTimeLeft.setText("ĐÃ HỦY");
-                                    lblTimeLeft.setStyle("-fx-text-fill: #7f8c8d; -fx-font-weight: bold; -fx-font-size: 18px;");
-                                }
-                                showBidNotification("🚫", "Phiên đã bị hủy",
-                                        "Tiền đặt cọc đã được hoàn lại",
-                                        "#7f8c8d", 3.0);
-                                canBid = false;
-                                setupBidControls();
-                                if (autoBidPane != null) { autoBidPane.setVisible(false); autoBidPane.setManaged(false); }
-                            });
+                            .findFirst().orElse(null);
+                    if (visible == null || visible.getStatus() == AuctionStatus.CANCELED) {
+                        if (visible == null) currentAuction.setStatus(AuctionStatus.CANCELED);
+                        else currentAuction = visible;
+                        updateUI();
+                        if (countdownTimeline != null) countdownTimeline.stop();
+                        if (lblTimeLeft != null) {
+                            lblTimeLeft.setText("ĐÃ HỦY");
+                            lblTimeLeft.setStyle("-fx-text-fill: #7f8c8d; -fx-font-weight: bold; -fx-font-size: 18px;");
+                        }
+                        showBidNotification("🚫", "Phiên đã bị hủy",
+                                "Tiền đặt cọc đã được hoàn lại",
+                                "#7f8c8d", 3.0);
+                        canBid = false;
+                        setupBidControls();
+                        if (autoBidPane != null) { autoBidPane.setVisible(false); autoBidPane.setManaged(false); }
+                    }
                 }
 
                 // Response trực tiếp cho PLACE_BID thành công

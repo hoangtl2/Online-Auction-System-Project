@@ -83,7 +83,6 @@ public class AdminController {
     @FXML private TableColumn<User, String>     userNameCol;
     @FXML private TableColumn<User, String>     userEmailCol;
     @FXML private TableColumn<User, String>     userRoleCol;
-    @FXML private TableColumn<User, String>     userBalanceCol;
     @FXML private TableColumn<User, String>     userStatusCol;
     @FXML private TableColumn<User, Void>       userActionCol;
     @FXML private TextField                     txtUserSearch;
@@ -496,14 +495,6 @@ public class AdminController {
                 if (u instanceof Admin)  return new SimpleStringProperty("👑 Admin");
                 if (u instanceof Seller) return new SimpleStringProperty("🏪 Seller");
                 return new SimpleStringProperty("🏷 Bidder");
-            });
-        if (userBalanceCol != null)
-            userBalanceCol.setCellValueFactory(d -> {
-                User u = d.getValue();
-                double bal = 0;
-                if (u instanceof Bidder b) bal = b.getBalance();
-                else if (u instanceof Seller s) bal = s.getBalance();
-                return new SimpleStringProperty(CurrencyFormatter.format(bal));
             });
         if (userStatusCol != null)
             userStatusCol.setCellValueFactory(d ->
