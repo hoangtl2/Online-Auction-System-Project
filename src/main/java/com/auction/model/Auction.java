@@ -1,5 +1,7 @@
 package com.auction.model;
 
+import com.auction.protocol.AuctionView;
+
 import com.auction.exception.AuctionClosedException;
 import com.auction.exception.AuctionException;
 import com.auction.exception.AuctionFinishedException;
@@ -73,6 +75,18 @@ public class Auction extends Entity implements Serializable {
         this.bidHistory = new CopyOnWriteArrayList<>();
         this.autoBidRules = new CopyOnWriteArrayList<>();
         this.observers = new CopyOnWriteArrayList<>();
+    }
+
+    public static Auction fromView(AuctionView view) {
+        Auction auction = new Auction(view.item().toItem(), view.seller().asSeller(), view.start(), view.end());
+        auction.setId(view.id());
+        auction.status = view.status();
+        auction.currentHighestBid = view.price();
+        auction.highestBidder = view.leader() == null ? null : view.leader().asBidder();
+        for (AuctionView.Bid bid : view.bids()) {
+            auction.bidHistory.add(new BidTransaction(auction, bid.bidder().asBidder(), bid.amount(), bid.time()));
+        }
+        return auction;
     }
 
     public synchronized void processBid(BidTransaction transaction) throws AuctionException {

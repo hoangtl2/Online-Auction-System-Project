@@ -129,8 +129,7 @@ public class SellerDashboardController {
         String msg  = response.getMessage();
 
         // FIX: Nhận bất kỳ response nào có data là List<Auction> → cập nhật ngay
-        if (data instanceof List<?> dataList && !dataList.isEmpty()
-                && dataList.get(0) instanceof Auction) {
+        if (data instanceof List<?> dataList && (dataList.isEmpty() || dataList.get(0) instanceof Auction)) {
             allAuctions = (List<Auction>) dataList;
             renderInventory();
             renderLiveAuctions();

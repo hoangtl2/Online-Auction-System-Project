@@ -77,7 +77,7 @@ public class MyAuctionsController {
             Platform.runLater(() -> {
                 if (response.getStatus() == StatusType.SUCCESS
                         && response.getData() instanceof List<?> list
-                        && !list.isEmpty() && list.get(0) instanceof Auction) {
+                        && (list.isEmpty() || list.get(0) instanceof Auction)) {
                     allServerAuctions = (List<Auction>) list;
                     renderTable();
                 }

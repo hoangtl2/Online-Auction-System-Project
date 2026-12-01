@@ -8,6 +8,7 @@ import com.auction.model.Bidder;
 import com.auction.model.BidTransaction;
 import com.auction.model.Seller;
 import com.auction.model.User;
+import com.auction.protocol.AuctionView;
 import com.auction.protocol.Response;
 import com.auction.protocol.StatusType;
 import com.auction.utils.AuctionManager;
@@ -297,7 +298,7 @@ public class ServerApp {
 
             // Broadcast balance mới cho Seller
             String sellerMsg = "SELLER_BALANCE_UPDATE|" + seller.getUserName();
-            broadcast(new Response(
+            sendToUser(seller.getId(), new Response(
                 StatusType.SUCCESS,
                 sellerMsg,
                 seller.getBalance()
@@ -309,7 +310,7 @@ public class ServerApp {
             if (!seller.getEarningHistory().isEmpty()) {
                 com.auction.model.AuctionEarning latestEarning = seller.getEarningHistory().get(0);
                 String earningMsg = "SELLER_EARNING_UPDATE|" + seller.getUserName();
-                broadcast(new Response(
+                sendToUser(seller.getId(), new Response(
                     StatusType.SUCCESS,
                     earningMsg,
                     latestEarning
@@ -335,7 +336,7 @@ public class ServerApp {
                 User managedUser = UserManager.getInstance().getUser(bidderName);
                 if (managedUser instanceof Bidder loser) {
                     String loserMsg = "BIDDER_BALANCE_UPDATE|" + bidderName;
-                    broadcast(new Response(
+                    sendToUser(loser.getId(), new Response(
                         StatusType.SUCCESS,
                         loserMsg,
                         loser.getBalance()
@@ -349,7 +350,7 @@ public class ServerApp {
             // Phiên kết thúc không có người mua — thông báo cho Seller
             String nobuyer = "AUCTION_NO_BUYER|" + auction.getSeller().getUserName()
                 + "|" + auction.getItem().getNameItem();
-            broadcast(new Response(
+            sendToUser(auction.getSeller().getId(), new Response(
                 StatusType.SUCCESS,
                 nobuyer,
                 null
@@ -361,16 +362,16 @@ public class ServerApp {
 
     // ─── BROADCAST HELPERS ────────────────────────────────────────────────────
 
-    public static void broadcast(Response response) {
+    static void sendToUser(String recipientId, Response response) {
         for (ClientHandler client : clients) {
-            client.sendBroadcast(response);
+            client.sendToUser(recipientId, response);
         }
     }
 
-    public static void broadcastAuctionUpdate(Object updatedData, String message) {
-        Response response = new Response(StatusType.SUCCESS, message, updatedData);
+    public static void broadcastAuctionUpdate(List<Auction> auctions, String message) {
+        List<AuctionView> views = auctions.stream().map(AuctionView::of).toList();
         for (ClientHandler client : clients) {
-            client.sendBroadcast(response);
+            client.sendAuctionUpdate(views, message);
         }
     }
 

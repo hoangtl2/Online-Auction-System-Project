@@ -85,12 +85,35 @@ public class ClientHandler implements Runnable {
         return user != null && !user.isBanned() && sessionVersion == user.getSessionVersion();
     }
 
-    void sendBroadcast(Response response) {
+    private synchronized void bindSession(User user) {
+        sessionVersion = user == null ? 0 : user.getSessionVersion();
+        authenticatedUser = user;
+    }
+
+    synchronized void sendToUser(String recipientId, Response response) {
         User user = authenticatedUser;
-        if (hasActiveSession(user) || (user != null
-                && ("FORCE_LOGOUT|" + user.getUserName()).equals(response.getMessage()))) {
+        if (user == null || !user.getId().equals(recipientId)) return;
+        if (hasActiveSession(user) || ("FORCE_LOGOUT|" + user.getUserName()).equals(response.getMessage())) {
             sendResponse(response);
         }
+    }
+
+    synchronized void sendAuctionUpdate(List<AuctionView> auctions, String message) {
+        User user = authenticatedUser;
+        if (hasActiveSession(user)) sendResponse(visibleAuctions(auctions, message, user));
+    }
+
+    private Response visibleAuctions(List<AuctionView> auctions, String message, User viewer) {
+        return new Response(StatusType.SUCCESS, message, auctions.stream().filter(a -> a.visibleTo(viewer)).toList());
+    }
+
+    private Response auctionList(String message, List<Auction> auctions, User viewer) {
+        return visibleAuctions(auctions.stream().map(AuctionView::of).toList(), message, viewer);
+    }
+
+    private Response userList(String message) {
+        return new Response(StatusType.SUCCESS, message, UserManager.getInstance().getAllUsers().stream()
+                .map(AccountSummary::of).toList());
     }
 
     private boolean canPerform(User user, ActionType action) {
@@ -124,7 +147,7 @@ public class ClientHandler implements Runnable {
 
             // ─── ĐĂNG NHẬP ────────────────────────────────────────────────────
             case LOGIN:
-                authenticatedUser = null;
+                bindSession(null);
                 try {
                     String loginData = (String) request.getPayload();
                     String[] credentials = loginData.split("\\|");
@@ -140,10 +163,9 @@ public class ClientHandler implements Runnable {
                     }
                     synchronized (user) {
                         user.login(password);
-                        sessionVersion = user.getSessionVersion();
-                        authenticatedUser = user;
+                        bindSession(user);
                     }
-                    return new Response(StatusType.SUCCESS, "Đăng nhập thành công!", user);
+                    return new Response(StatusType.SUCCESS, "Đăng nhập thành công!", AccountProfile.of(user));
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, e.getMessage(), null);
                 }
@@ -262,7 +284,7 @@ public class ClientHandler implements Runnable {
                     // FIX: Trả về List (không phải single Auction) để client filter ngay
                     System.out.println("📦 [SERVER] Auction mới tạo: " + newAuction.getItem().getNameItem() +
                             " | Tổng: " + updatedList.size() + " phiên");
-                    return new Response(StatusType.SUCCESS, "AUCTION_CREATED", updatedList);
+                    return auctionList("AUCTION_CREATED", updatedList, actor);
 
                 } catch (Exception e) {
                     System.err.println("Lỗi khi tạo phiên đấu giá: " + e.getMessage());
@@ -271,13 +293,11 @@ public class ClientHandler implements Runnable {
 
                 // ─── LẤY DANH SÁCH PHIÊN ─────────────────────────────────────────
             case GET_AUCTION_LIST:
-                return new Response(StatusType.SUCCESS, "Danh sách đấu giá",
-                        AuctionManager.getInstance().getAllAuctions());
+                return auctionList("Danh sách đấu giá", AuctionManager.getInstance().getAllAuctions(), actor);
 
             // ─── LẤY DANH SÁCH USER ──────────────────────────────────────────
             case GET_USER_LIST:
-                return new Response(StatusType.SUCCESS, "Danh sách User",
-                        UserManager.getInstance().getAllUsers());
+                return userList("Danh sách User");
 
             // ─── BAN / UNBAN USER ─────────────────────────────────────────────
             case BAN_USER:
@@ -354,7 +374,7 @@ public class ClientHandler implements Runnable {
                         }
 
                         // FIX: FORCE_LOGOUT áp dụng cho cả Bidder và Seller
-                        ServerApp.broadcast(new Response(
+                        ServerApp.sendToUser(targetUser.getId(), new Response(
                                 StatusType.SUCCESS,
                                 "FORCE_LOGOUT|" + targetUsername,
                                 null
@@ -362,9 +382,7 @@ public class ClientHandler implements Runnable {
                     }
 
                     // FIX: Trả về updated user list thay vì null → AdminController refresh ngay
-                    List<User> updatedUsers = UserManager.getInstance().getAllUsers();
-                    return new Response(StatusType.SUCCESS,
-                            "Đã " + act + " tài khoản " + targetUsername + "!", updatedUsers);
+                    return userList("Đã " + act + " tài khoản " + targetUsername + "!");
 
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, "Lỗi khi xử lý Ban/Unban.", null);
@@ -394,7 +412,7 @@ public class ClientHandler implements Runnable {
                         // Broadcast số dư mới cho bidder được hoàn tiền
                         if (refundedBidder != null) {
                             String bidderMsg = "BIDDER_REFUND|" + refundedBidder.getUserName();
-                            ServerApp.broadcast(new com.auction.protocol.Response(
+                            ServerApp.sendToUser(refundedBidder.getId(), new Response(
                                     com.auction.protocol.StatusType.SUCCESS,
                                     bidderMsg,
                                     refundedBidder.getBalance()
@@ -404,8 +422,7 @@ public class ClientHandler implements Runnable {
                                     + refundedBidder.getBalance());
                         }
 
-                        return new Response(StatusType.SUCCESS,
-                                "Đã hủy phiên và hoàn tiền cho người tham gia!", allAfterCancel);
+                        return auctionList("Đã hủy phiên và hoàn tiền cho người tham gia!", allAfterCancel, actor);
                     }
                     return new Response(StatusType.ERROR, "Không tìm thấy phiên đấu giá.", null);
                 } catch (Exception e) {
@@ -455,7 +472,7 @@ public class ClientHandler implements Runnable {
                     List<Auction> allAfterApprove = AuctionManager.getInstance().getAllAuctions();
                     ServerApp.broadcastAuctionUpdate(allAfterApprove, "AUCTION_APPROVED");
 
-                    return new Response(StatusType.SUCCESS, "DUYỆT_OK|" + approveId, allAfterApprove);
+                    return auctionList("DUYỆT_OK|" + approveId, allAfterApprove, actor);
 
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, "Lỗi khi duyệt: " + e.getMessage(), null);
@@ -482,10 +499,10 @@ public class ClientHandler implements Runnable {
                     // Fix #12: Gửi thêm thông báo riêng cho Seller để biết phiên bị từ chối
                     String sellerNotify = "AUCTION_REJECTED_SELLER|" + toReject.getSeller().getUserName()
                             + "|" + toReject.getItem().getNameItem();
-                    ServerApp.broadcast(new Response(StatusType.SUCCESS, sellerNotify, null));
+                    ServerApp.sendToUser(toReject.getSeller().getId(), new Response(StatusType.SUCCESS, sellerNotify, null));
 
                     System.out.println("❌ [ADMIN] Đã từ chối: " + toReject.getItem().getNameItem());
-                    return new Response(StatusType.SUCCESS, "TỪ_CHỐI_OK|" + rejectId, allAfterReject);
+                    return auctionList("TỪ_CHỐI_OK|" + rejectId, allAfterReject, actor);
 
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, "Lỗi khi từ chối: " + e.getMessage(), null);
@@ -531,8 +548,6 @@ public class ClientHandler implements Runnable {
                         ServerApp.getAuctionDAO().saveDataToFile();
 
                         System.out.println("🤖 [AUTOBID BẬT] " + abBidder.getUserName()
-                                + " | Max: " + abPayload.getMaxAmount()
-                                + " | Bước: " + abPayload.getIncrementAmount()
                                 + " | Phiên: " + abAuction.getItem().getNameItem());
 
                         return new Response(StatusType.SUCCESS, "AUTOBID_OK",
@@ -674,14 +689,14 @@ public class ClientHandler implements Runnable {
                     String successMsg = emailUpdated
                             ? "Thay đổi email thành công!"
                             : "Đổi mật khẩu thành công!";
-                    return new Response(StatusType.SUCCESS, successMsg, user);
+                    return new Response(StatusType.SUCCESS, successMsg, AccountProfile.of(user));
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, "Lỗi khi cập nhật: " + e.getMessage(), null);
                 }
 
                 // ─── ĐĂNG XUẤT ────────────────────────────────────────────────────
             case LOGOUT:
-                authenticatedUser = null;
+                bindSession(null);
                 return new Response(StatusType.SUCCESS, Response.LOGGED_OUT, null);
 
             default:
