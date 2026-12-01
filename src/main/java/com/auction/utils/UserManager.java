@@ -12,13 +12,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class UserManager {
-    private static UserManager instance;
+    private static volatile UserManager instance;
     private final Map<String, User> users = new ConcurrentHashMap<>();
 
     private UserManager() {
         // Tài khoản mặc định để test
         users.put("bidder", new Bidder("bidder", "123456", "bidder@gmail.com", 50000.0));
-        users.put("admin", new Admin("admin", "123456", "admin@gmail.com", "admin_code"));
         users.put("seller", new Seller("seller", "123456", "seller@gmail.com"));
     }
 
@@ -50,7 +49,6 @@ public class UserManager {
      * Đăng ký tài khoản với role cụ thể.
      * - Bidder: nhận 10,000$ khởi đầu.
      * - Seller: dùng ngay, không cần duyệt.
-     * - Admin: cần adminCode = "ADMIN2024" để xác nhận.
      */
     public boolean register(String username, String password, String email, String role) {
         return register(username, password, email, role, null);
@@ -61,21 +59,19 @@ public class UserManager {
      * adminCode chỉ cần thiết khi role = "Admin".
      */
     public boolean register(String username, String password, String email, String role, String adminCode) {
-        if (users.containsKey(username)) {
-            return false; // Tài khoản đã tồn tại
-        }
+        User user;
         if ("Admin".equalsIgnoreCase(role)) {
-            if (!"ADMIN2024".equals(adminCode)) {
-                return false; // Mã xác nhận admin sai — trả về false thay vì tạo sai role
-            }
-            users.put(username, new Admin(username, password, email, adminCode));
+            String invitation = System.getenv("AUCTION_ADMIN_INVITE_CODE");
+            if (invitation == null || invitation.isBlank() || !invitation.equals(adminCode)) return false;
+            user = new Admin(username, password, email, "ADMIN");
         } else if ("Seller".equalsIgnoreCase(role)) {
-            users.put(username, new Seller(username, password, email));
+            user = new Seller(username, password, email);
+        } else if ("Bidder".equalsIgnoreCase(role)) {
+            user = new Bidder(username, password, email, 10000.0);
         } else {
-            // Mặc định là Bidder với 10,000$ để bắt đầu
-            users.put(username, new Bidder(username, password, email, 10000.0));
+            return false;
         }
-        return true;
+        return users.putIfAbsent(username, user) == null;
     }
 
     // Tương thích ngược (mặc định là Bidder)

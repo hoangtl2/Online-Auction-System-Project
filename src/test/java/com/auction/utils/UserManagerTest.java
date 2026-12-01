@@ -22,7 +22,7 @@ class UserManagerTest {
     void testAuthenticate_Success() throws AuthenticationException {
         // Kiểm tra tài khoản có sẵn trong constructor
         assertTrue(userManager.authenticate("bidder", "123456"));
-        assertTrue(userManager.authenticate("admin", "123456"));
+        assertThrows(AuthenticationException.class, () -> userManager.authenticate("admin", "123456"));
     }
 
     @Test
@@ -79,6 +79,7 @@ class UserManagerTest {
     void testGetAllUsers() {
         List<User> users = userManager.getAllUsers();
         assertNotNull(users);
-        assertTrue(users.size() >= 3, "Phải có ít nhất 3 user mặc định được tạo ra");
+        assertTrue(users.contains(userManager.getUser("bidder")));
+        assertTrue(users.contains(userManager.getUser("seller")));
     }
 }

@@ -51,6 +51,12 @@ public class NetworkClient {
     /** Cờ ngăn nhiều luồng reconnect chạy song song */
     private volatile boolean isReconnecting = false;
 
+    private Runnable onSessionLost;
+
+    public void setOnSessionLost(Runnable callback) {
+        onSessionLost = callback;
+    }
+
     private NetworkClient() {}
 
     public static NetworkClient getInstance() {
@@ -177,6 +183,7 @@ public class NetworkClient {
             while (socket != null && !socket.isClosed()) {
                 try {
                     Response response = (Response) in.readObject();
+                    if (Response.LOGGED_OUT.equals(response.getMessage())) continue;
 
                     // Dispatch đến TẤT CẢ listeners (không chỉ 1)
                     Platform.runLater(() -> {
@@ -213,6 +220,8 @@ public class NetworkClient {
         // Tránh nhiều luồng reconnect chạy cùng lúc; savedAddress=null khi chủ động disconnect
         if (isReconnecting || savedAddress == null) return;
         isReconnecting = true;
+
+        if (onSessionLost != null) Platform.runLater(onSessionLost);
 
         // Thông báo UI mất kết nối ngay lập tức
         broadcastConnectionEvent("CONNECTION_LOST",

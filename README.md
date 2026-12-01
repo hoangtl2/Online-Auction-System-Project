@@ -201,7 +201,7 @@ mvn javafx:run
 mvn test
 ```
 
-Kết quả mong đợi: **28 tests PASS**, 0 failures.
+Maven hiển thị **BUILD SUCCESS** khi toàn bộ bài kiểm thử đạt.
 
 ---
 
@@ -209,11 +209,10 @@ Kết quả mong đợi: **28 tests PASS**, 0 failures.
 
 | Vai trò | Username | Password |
 |---------|----------|----------|
-| Admin | `admin` | `123456` |
 | Seller (mẫu) | `seller` | `123456` |
 | Bidder (mẫu) | `bidder` | `123456` |
 
-> Có thể đăng ký thêm tài khoản Seller/Bidder mới trực tiếp trong giao diện ứng dụng.
+> Để cấp tài khoản Admin, đặt biến môi trường `AUCTION_ADMIN_INVITE_CODE` cho tiến trình server rồi dùng mã đó ở màn hình đăng ký Admin. Khi bỏ biến và khởi động lại server, đăng ký Admin sẽ đóng. Admin đã lưu vẫn đăng nhập được. Với dữ liệu demo cũ, hãy đổi mật khẩu Admin mặc định trước khi dùng chung.
 
 ---
 
