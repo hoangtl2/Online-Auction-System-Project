@@ -263,17 +263,14 @@ public class ClientHandler implements Runnable {
                 // ─── TẠO PHIÊN ĐẤU GIÁ ─────────────────────────────────────────
             case CREATE_AUCTION:
                 try {
-                    Auction submitted = (Auction) request.getPayload();
+                    if (!(request.getPayload() instanceof Auction submitted)) {
+                        return new Response(StatusType.ERROR, "Dữ liệu phiên đấu giá không hợp lệ.", null);
+                    }
                     if (submitted.getSeller() == null || !actor.getId().equals(submitted.getSeller().getId())) {
                         return forbidden();
                     }
-                    Auction newAuction = new Auction(submitted.getItem(), (Seller) actor,
-                            submitted.getStartTime(), submitted.getEndTime());
-
-                    // FIX: Thêm vào RAM list trước khi broadcast
-                    AuctionManager.getInstance().getAllAuctions().add(newAuction);
-                    // Flush file (RAM đã có newAuction rồi)
-                    ServerApp.getAuctionDAO().saveDataToFile();
+                    Auction newAuction = AuctionManager.getInstance().createAuction(
+                            submitted.getItem(), (Seller) actor, submitted.getStartTime(), submitted.getEndTime());
 
                     // FIX: Lấy toàn bộ list (đã bao gồm newAuction) để broadcast
                     List<Auction> updatedList = AuctionManager.getInstance().getAllAuctions();
@@ -286,6 +283,8 @@ public class ClientHandler implements Runnable {
                             " | Tổng: " + updatedList.size() + " phiên");
                     return auctionList("AUCTION_CREATED", updatedList, actor);
 
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    return new Response(StatusType.ERROR, e.getMessage(), null);
                 } catch (Exception e) {
                     System.err.println("Lỗi khi tạo phiên đấu giá: " + e.getMessage());
                     return new Response(StatusType.ERROR, "Lỗi hệ thống khi lưu sản phẩm.", null);
