@@ -71,7 +71,7 @@ public class SellerDashboardController {
     // Ảnh sản phẩm
     @FXML private StackPane imagePreviewBox;
     @FXML private ImageView imgPreview;
-    @FXML private Label lblImageHint;
+    @FXML private javafx.scene.layout.VBox lblImageHintBox;
 
     // Live auctions panel
     @FXML private HBox liveAuctionsList;
@@ -531,17 +531,22 @@ public class SellerDashboardController {
                 try {
                     imgPreview.setImage(new Image("file:" + selectedImagePath, 300, 200, true, true));
                     imgPreview.setVisible(true);
-                    if (lblImageHint != null) lblImageHint.setVisible(false);
+                    setImageHintVisible(false);
                 } catch (Exception ignored) {}
             }
         }
+    }
+
+    private void setImageHintVisible(boolean visible) {
+        lblImageHintBox.setVisible(visible);
+        lblImageHintBox.setManaged(visible);
     }
 
     @FXML
     public void onRemoveImageClick(ActionEvent event) {
         selectedImagePath = null;
         if (imgPreview != null) { imgPreview.setImage(null); imgPreview.setVisible(false); }
-        if (lblImageHint != null) lblImageHint.setVisible(true);
+        setImageHintVisible(true);
     }
 
     // ─── Form tạo sản phẩm ─────────────────────────────────────────────────────
@@ -751,7 +756,7 @@ public class SellerDashboardController {
         if (dynamicFormContainer != null) dynamicFormContainer.getChildren().clear();
         selectedImagePath = null;
         if (imgPreview != null) { imgPreview.setImage(null); imgPreview.setVisible(false); }
-        if (lblImageHint != null) lblImageHint.setVisible(true);
+        setImageHintVisible(true);
     }
 
     // ─── Điều hướng ────────────────────────────────────────────────────────────

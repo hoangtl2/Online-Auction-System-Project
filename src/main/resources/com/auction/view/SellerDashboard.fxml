@@ -21,7 +21,7 @@
             style="-fx-background-color: #0A0B0D;"
             styleClass="dark-root"
             stylesheets="@fileCS/style.css"
-            xmlns="http://javafx.com/javafx/26" xmlns:fx="http://javafx.com/fxml/1"
+            xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.auction.controller.SellerDashboardController">
 
     <top>
@@ -36,8 +36,7 @@
 
             <HBox alignment="CENTER_RIGHT" spacing="15">
                 <Label fx:id="lblHeaderBalance" styleClass="label-gold" style="-fx-font-size: 16px;" text="0 VNĐ" />
-                <Label style="-fx-text-fill: white; -fx-font-size: 16px; -fx-cursor: hand;" text="🔔" />
-                <Label style="-fx-text-fill: white; -fx-font-size: 16px; -fx-cursor: hand;" text="💳" />
+                <Button onAction="#onDepositClick" style="-fx-background-color: transparent; -fx-text-fill: white; -fx-font-size: 16px; -fx-cursor: hand; -fx-padding: 2 6;" text="💳" />
             </HBox>
         </HBox>
     </top>
@@ -118,8 +117,7 @@
                         <Label styleClass="label-section-title" style="-fx-font-size: 20px;" text="Quản Lý Kho Hàng" />
                         <Region HBox.hgrow="ALWAYS" />
                         <HBox spacing="15">
-                            <Label style="-fx-text-fill: white; -fx-font-size: 12px; -fx-cursor: hand;" text="≡ Lọc" />
-                            <Label style="-fx-text-fill: white; -fx-font-size: 12px; -fx-cursor: hand;" text="⇅ Sắp xếp" />
+                            <Button fx:id="btnViewAllInventory" onAction="#onViewAllInventoryClick" styleClass="btn-text-gold" text="Xem tất cả →" visible="false" managed="false" />
                         </HBox>
                     </HBox>
                     <HBox fx:id="inventoryContainer" alignment="TOP_LEFT" minHeight="120" spacing="20" />
@@ -200,7 +198,7 @@
                                 </VBox>
                                 <VBox spacing="8">
                                     <Label styleClass="label-caption" text="GIỜ BẮT ĐẦU" />
-                                    <TextField fx:id="txtTimeStart" promptText="--:-- --"
+                                    <TextField fx:id="txtTimeStart" promptText="HH:mm"
                                                style="-fx-background-color: #0A0B0D; -fx-text-fill: white; -fx-border-color: #2D3138; -fx-border-radius: 4; -fx-background-radius: 4; -fx-padding: 10;" />
                                 </VBox>
                             </HBox>
@@ -213,7 +211,7 @@
                                 </VBox>
                                 <VBox spacing="8">
                                     <Label styleClass="label-caption" text="GIỜ KẾT THÚC" />
-                                    <TextField fx:id="txtTimeEnd" promptText="--:-- --"
+                                    <TextField fx:id="txtTimeEnd" promptText="HH:mm"
                                                style="-fx-background-color: #0A0B0D; -fx-text-fill: white; -fx-border-color: #2D3138; -fx-border-radius: 4; -fx-background-radius: 4; -fx-padding: 10;" />
                                 </VBox>
                             </HBox>
@@ -234,7 +232,7 @@
                                 <ImageView fx:id="imgPreview" fitHeight="200" fitWidth="300" preserveRatio="true" visible="false" />
 
                                 <VBox fx:id="lblImageHintBox" alignment="CENTER" spacing="10">
-                                    <Label fx:id="lblImageHint" style="-fx-text-fill: white; -fx-font-size: 32px;" text="☁" />
+                                    <Label style="-fx-text-fill: white; -fx-font-size: 32px;" text="☁" />
                                     <Label style="-fx-text-fill: white; -fx-font-weight: bold; -fx-font-size: 14px;" text="Kéo và thả hình ảnh vào đây" />
                                     <Label styleClass="label-sub" style="-fx-font-size: 11px;" text="Hỗ trợ JPG, PNG chất lượng cao. Tối đa 20MB." />
                                     <Button onAction="#onChooseImageClick" styleClass="btn-outline-gold" style="-fx-padding: 8 20;" text="Duyệt File">
@@ -251,7 +249,7 @@
 
                     <HBox alignment="CENTER_RIGHT" spacing="15"
                           style="-fx-padding: 20 0 0 0; -fx-border-color: #2D3138; -fx-border-width: 1 0 0 0;">
-                        <Button onAction="#onClearFormClick" styleClass="btn-outline" style="-fx-padding: 10 25;" text="Lưu Bản Nháp" />
+                        <Button onAction="#onClearFormClick" styleClass="btn-outline" style="-fx-padding: 10 25;" text="Xóa Form" />
                         <Button onAction="#onPublishClick" styleClass="btn-gold-luxury" style="-fx-padding: 10 25;" text="Tạo Phiên Đấu Giá" />
                     </HBox>
                 </VBox>
