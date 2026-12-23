@@ -54,6 +54,7 @@ public class ClientHandler implements Runnable {
             out = new ObjectOutputStream(socket.getOutputStream());
             out.flush();
             in = new ObjectInputStream(socket.getInputStream());
+            SerializationFilter.apply(in);
 
             while (true) {
                 try {
