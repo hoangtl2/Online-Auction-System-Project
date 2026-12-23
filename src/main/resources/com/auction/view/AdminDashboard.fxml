@@ -14,10 +14,10 @@
 <?import javafx.scene.layout.StackPane?>
 <?import javafx.scene.layout.VBox?>
 
-<BorderPane fx:id="rootPane" prefHeight="Infinity" prefWidth="Infinity"
+<BorderPane fx:id="rootPane" prefHeight="820" prefWidth="1280"
             styleClass="dark-root"
             stylesheets="@fileCS/style.css"
-            xmlns="http://javafx.com/javafx/26" xmlns:fx="http://javafx.com/fxml/1"
+            xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
             fx:controller="com.auction.controller.AdminController">
 
     <!-- ====== PHẦN ẨN: stats navbar (controller vẫn bind được) ====== -->
@@ -112,7 +112,7 @@
                                wrapText="true" />
                     </VBox>
                     <ScrollPane fitToWidth="true" styleClass="scroll-pane" VBox.vgrow="ALWAYS">
-                        <VBox fx:id="pendingContainer" spacing="0" style="-fx-padding:20 35;" />
+                        <VBox fx:id="pendingContainer" spacing="14" style="-fx-padding:20 35;" />
                     </ScrollPane>
                 </VBox>
             </Tab>

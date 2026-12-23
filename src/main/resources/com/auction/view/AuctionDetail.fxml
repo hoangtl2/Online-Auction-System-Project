@@ -22,7 +22,7 @@
 <StackPane prefHeight="820" prefWidth="1280"
            style="-fx-background-color: #0A0B0D;"
            stylesheets="@fileCS/style.css"
-           xmlns="http://javafx.com/javafx/26" xmlns:fx="http://javafx.com/fxml/1"
+           xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
            fx:controller="com.auction.controller.AuctionDetailController">
 
     <BorderPane fx:id="rootBorderPane" prefHeight="820" prefWidth="1280"
@@ -35,13 +35,13 @@
                 <Button onAction="#onBackButtonClick" styleClass="btn-back" text="← Quay Lại" />
                 <Label styleClass="brand-logo" text="BIDPRECISION" />
                 <Region HBox.hgrow="ALWAYS" />
-                <HBox alignment="CENTER" prefHeight="71.0" prefWidth="771.0" spacing="12">
-                    <Label alignment="CENTER_RIGHT" prefHeight="17.0" prefWidth="523.0"
-                           styleClass="label-sub" style="-fx-font-size: 14px; -fx-cursor: hand;"
+                <HBox alignment="CENTER" prefHeight="71.0" spacing="12">
+                    <Label alignment="CENTER_RIGHT" prefHeight="17.0"
+                           styleClass="label-sub" style="-fx-font-size: 14px;"
                            text="Thị Trường" textAlignment="RIGHT" />
                     <Label styleClass="label-sub" text="›" />
                     <Label fx:id="lblProductName" alignment="CENTER_RIGHT" contentDisplay="RIGHT"
-                           prefHeight="35.0" prefWidth="105.0"
+                           wrapText="true"
                            styleClass="label-sub"
                            style="-fx-font-size: 14px; -fx-font-weight: bold;"
                            text="Chi Tiết Sản Phẩm" />
@@ -216,7 +216,7 @@
                                     text="🚀  ĐẶT GIÁ NGAY" />
 
                             <Label maxWidth="Infinity" styleClass="label-caption"
-                                   text="🔒 Giao dịch được mã hóa và bảo mật 256-bit" />
+                                   wrapText="true" text="🛡 Giao dịch được xác thực và bảo vệ trên máy chủ BidPrecision" />
                         </VBox>
 
                         <!-- AutoBid -->

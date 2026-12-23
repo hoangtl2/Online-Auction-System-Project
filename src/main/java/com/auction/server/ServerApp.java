@@ -107,7 +107,7 @@ public class ServerApp {
                 if (demoSeller != null) {
                     com.auction.model.Art art = new com.auction.model.Art(
                         "Tranh Đêm Đầy Sao (Phiên bản kỹ thuật số)", "Tác phẩm nổi tiếng của Van Gogh.",
-                        1500.0, "Vincent van Gogh", 1889);
+                        15_000_000.0, "Vincent van Gogh", 1889);
                     Auction auction1 = AuctionManager.getInstance().createAuction(
                         art, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(2));
                     auction1.setStatus(AuctionStatus.RUNNING);
@@ -116,7 +116,7 @@ public class ServerApp {
 
                     com.auction.model.Electronics elec = new com.auction.model.Electronics(
                         "MacBook Pro M3 Max 16-inch", "Chip M3 Max, 48GB RAM, 1TB SSD, màu Space Black.",
-                        3500.0, "Apple", 12);
+                        35_000_000.0, "Apple", 12);
                     Auction auction2 = AuctionManager.getInstance().createAuction(
                         elec, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(1));
                     auction2.setStatus(AuctionStatus.RUNNING);
@@ -125,7 +125,7 @@ public class ServerApp {
 
                     com.auction.model.Vehicle car = new com.auction.model.Vehicle(
                         "Ferrari 488 GTB 2022", "Siêu xe Ferrari 488 GTB, màu đỏ Rosso Corsa.",
-                        85000.0, "V8 Turbo", 12500.0);
+                        850_000_000.0, "V8 Turbo", 12500.0);
                     AuctionManager.getInstance().createAuction(
                         car, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(5));
 

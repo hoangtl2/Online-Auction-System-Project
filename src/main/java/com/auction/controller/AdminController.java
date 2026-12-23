@@ -290,12 +290,11 @@ public class AdminController {
         thumb.setStyle("-fx-background-color: #2A2A2A; -fx-background-radius: 8;");
 
         String imgPath = auction.getItem().getImagePath();
-        if (imgPath != null && !imgPath.isEmpty()) {
-            try {
-                ImageView iv = new ImageView(new Image("file:" + imgPath, 70, 70, true, true));
-                iv.setFitWidth(70); iv.setFitHeight(70);
-                thumb.getChildren().add(iv);
-            } catch (Exception ignored) { addCategoryIcon(thumb, auction); }
+        Image img = UIUtils.loadLocalImage(imgPath, 70, 70);
+        if (img != null) {
+            ImageView iv = new ImageView(img);
+            iv.setFitWidth(70); iv.setFitHeight(70);
+            thumb.getChildren().add(iv);
         } else {
             addCategoryIcon(thumb, auction);
         }

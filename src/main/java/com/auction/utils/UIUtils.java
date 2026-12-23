@@ -6,10 +6,12 @@ import com.auction.notification.NotificationService;
 import com.auction.protocol.Response;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
+import javafx.scene.image.Image;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.stage.Stage;
 
+import java.io.File;
 import java.io.IOException;
 
 import javafx.animation.FadeTransition;
@@ -24,6 +26,18 @@ import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
 public class UIUtils {
+
+    public static Image loadLocalImage(String path, double width, double height) {
+        if (path == null || path.isBlank()) return null;
+        try {
+            File file = new File(path);
+            if (!file.isFile()) return null;
+            Image img = new Image(file.toURI().toString(), width, height, true, true);
+            return img.isError() ? null : img;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     public static boolean handleForceLogout(Response response, User currentUser, Node anchor, Runnable cleanup) {
         if (response == null || response.getMessage() == null

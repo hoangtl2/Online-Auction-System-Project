@@ -164,14 +164,11 @@ public class AuctionListController {
         imgBox.setPrefHeight(170);
 
         // Ảnh sản phẩm nếu có
-        if (auction.getItem().getImagePath() != null && !auction.getItem().getImagePath().isEmpty()) {
-            try {
-                javafx.scene.image.Image img = new javafx.scene.image.Image(
-                    "file:" + auction.getItem().getImagePath(), 280, 170, true, true);
-                javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(img);
-                iv.setFitWidth(280); iv.setFitHeight(170); iv.setPreserveRatio(false);
-                imgBox.getChildren().add(iv);
-            } catch (Exception ignored) {}
+        javafx.scene.image.Image img = UIUtils.loadLocalImage(auction.getItem().getImagePath(), 280, 170);
+        if (img != null) {
+            javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(img);
+            iv.setFitWidth(280); iv.setFitHeight(170); iv.setPreserveRatio(false);
+            imgBox.getChildren().add(iv);
         } else {
             Label lbl = new Label(auction.getItem().getClass().getSimpleName());
             lbl.setStyle("-fx-text-fill: #333; -fx-font-size: 20px; -fx-font-weight: bold;");

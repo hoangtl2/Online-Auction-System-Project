@@ -71,7 +71,7 @@ public class SellerDashboardController {
     // Ảnh sản phẩm
     @FXML private StackPane imagePreviewBox;
     @FXML private ImageView imgPreview;
-    @FXML private Label lblImageHint;
+    @FXML private javafx.scene.layout.VBox lblImageHintBox;
 
     // Live auctions panel
     @FXML private HBox liveAuctionsList;
@@ -369,13 +369,11 @@ public class SellerDashboardController {
         imgBox.setPrefHeight(155);
 
         String imgPath = auction.getItem().getImagePath();
-        if (imgPath != null && !imgPath.isEmpty()) {
-            try {
-                Image img = new Image("file:" + imgPath, 270, 155, true, true);
-                ImageView iv = new ImageView(img);
-                iv.setFitWidth(270); iv.setFitHeight(155); iv.setPreserveRatio(false);
-                imgBox.getChildren().add(iv);
-            } catch (Exception ignored) {}
+        Image img = UIUtils.loadLocalImage(imgPath, 270, 155);
+        if (img != null) {
+            ImageView iv = new ImageView(img);
+            iv.setFitWidth(270); iv.setFitHeight(155); iv.setPreserveRatio(false);
+            imgBox.getChildren().add(iv);
         } else {
             Label catIcon = new Label(auction.getItem().getClass().getSimpleName());
             catIcon.setStyle("-fx-text-fill: #333; -fx-font-size: 18px; -fx-font-weight: bold;");
@@ -526,22 +524,31 @@ public class SellerDashboardController {
         Stage stage = (Stage) ((Node) event.getSource()).getScene().getWindow();
         File f = fc.showOpenDialog(stage);
         if (f != null) {
+            Image img = UIUtils.loadLocalImage(f.getAbsolutePath(), 300, 200);
+            if (img == null) {
+                onRemoveImageClick(event);
+                new Alert(Alert.AlertType.ERROR, "Không thể tải ảnh. Vui lòng chọn tệp ảnh khác.").showAndWait();
+                return;
+            }
             selectedImagePath = f.getAbsolutePath();
             if (imgPreview != null) {
-                try {
-                    imgPreview.setImage(new Image("file:" + selectedImagePath, 300, 200, true, true));
-                    imgPreview.setVisible(true);
-                    if (lblImageHint != null) lblImageHint.setVisible(false);
-                } catch (Exception ignored) {}
+                imgPreview.setImage(img);
+                imgPreview.setVisible(true);
+                setImageHintVisible(false);
             }
         }
+    }
+
+    private void setImageHintVisible(boolean visible) {
+        lblImageHintBox.setVisible(visible);
+        lblImageHintBox.setManaged(visible);
     }
 
     @FXML
     public void onRemoveImageClick(ActionEvent event) {
         selectedImagePath = null;
         if (imgPreview != null) { imgPreview.setImage(null); imgPreview.setVisible(false); }
-        if (lblImageHint != null) lblImageHint.setVisible(true);
+        setImageHintVisible(true);
     }
 
     // ─── Form tạo sản phẩm ─────────────────────────────────────────────────────
@@ -751,7 +758,7 @@ public class SellerDashboardController {
         if (dynamicFormContainer != null) dynamicFormContainer.getChildren().clear();
         selectedImagePath = null;
         if (imgPreview != null) { imgPreview.setImage(null); imgPreview.setVisible(false); }
-        if (lblImageHint != null) lblImageHint.setVisible(true);
+        setImageHintVisible(true);
     }
 
     // ─── Điều hướng ────────────────────────────────────────────────────────────

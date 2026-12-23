@@ -13,7 +13,7 @@
 
 <StackPane fx:id="rootPane" style="-fx-background-color: #0A0B0D;"
            stylesheets="@fileCS/style.css"
-           xmlns="http://javafx.com/javafx/26" xmlns:fx="http://javafx.com/fxml/1"
+           xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
            fx:controller="com.auction.controller.UserProfileController">
 
     <BorderPane prefHeight="720" prefWidth="500">
@@ -64,7 +64,7 @@
                             <Label styleClass="label-caption" text="AUCTION LIMIT" />
                             <HBox alignment="BASELINE_LEFT" spacing="6">
                                 <Label fx:id="lblAuctionLimit" style="-fx-text-fill: white; -fx-font-size: 26px; -fx-font-weight: bold;" text="—" />
-                                <Label styleClass="label-caption" style="-fx-font-size: 13px; -fx-padding: 0 0 3 0;" text="USD" />
+                                <Label styleClass="label-caption" style="-fx-font-size: 13px; -fx-padding: 0 0 3 0;" text="VNĐ" />
                             </HBox>
                         </VBox>
                     </VBox>

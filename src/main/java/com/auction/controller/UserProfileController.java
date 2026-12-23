@@ -93,7 +93,7 @@ public class UserProfileController {
         // Tier & membership
         String tier  = "STANDARD";
         String badge = "STANDARD MEMBER";
-        String limit = "$500,000";
+        String limit = "500.000.000";
 
         if (currentUser instanceof Admin) {
             tier  = "ADMIN";
@@ -102,11 +102,11 @@ public class UserProfileController {
         } else if (currentUser instanceof Seller) {
             tier  = "SELLER";
             badge = "SELLER MEMBER";
-            limit = "$1,000,000";
+            limit = "1.000.000.000";
         } else if (currentUser instanceof Bidder) {
             tier  = "PLATINUM";
             badge = "PLATINUM MEMBER";
-            limit = "$2,500,000";
+            limit = "2.500.000.000";
         }
 
         if (lblTier         != null) lblTier.setText(tier);

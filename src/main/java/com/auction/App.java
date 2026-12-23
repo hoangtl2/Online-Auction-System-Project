@@ -37,7 +37,7 @@ public class App extends Application {
         Button btnSeller = new Button("Seller View");
         btnSeller.setStyle("-fx-cursor: hand;");
         btnSeller.setOnAction(e -> {
-            javafx.scene.Node view = loadFXML("/com/auction/view/AddProduct.fxml");
+            javafx.scene.Node view = loadFXML("/com/auction/view/SellerDashboard.fxml");
             if (view != null) navigateTo(view);
         });
 
