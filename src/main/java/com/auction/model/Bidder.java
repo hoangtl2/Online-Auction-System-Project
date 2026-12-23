@@ -6,6 +6,8 @@ import com.auction.model.User;
 
 
 import java.io.Serializable;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import com.auction.exception.InvalidBidException;
@@ -32,24 +34,71 @@ public class Bidder extends User implements AuctionObserver {
     }
 
     // ── Số dư khả dụng (tiền còn được dùng) ──────────────────────────────────
-    public double getBalance(){
+    public synchronized double getBalance(){
         return this.balance;
     }
-    public void setBalance(double balance){
+    public synchronized void setBalance(double balance){
         this.balance = balance;
     }
 
+    public synchronized WalletTransaction deposit(double amount) {
+        String invalidAmount = "Số tiền nạp phải là số hữu hạn lớn hơn 0!";
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        double normalized = BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(normalized) || normalized <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+
+        double sum = this.balance + normalized;
+        if (!Double.isFinite(sum)) {
+            throw new IllegalArgumentException("Số tiền nạp vượt quá giới hạn cho phép!");
+        }
+        double newBalance = BigDecimal.valueOf(this.balance).add(BigDecimal.valueOf(normalized))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(newBalance)) {
+            throw new IllegalArgumentException("Số tiền nạp vượt quá giới hạn cho phép!");
+        }
+
+        this.balance = newBalance;
+        WalletTransaction wt = new WalletTransaction(WalletTransaction.Type.DEPOSIT, normalized, newBalance);
+        addWalletTransaction(wt);
+        return wt;
+    }
+
+    public synchronized WalletTransaction withdraw(double amount) throws InsufficientBalanceException {
+        String invalidAmount = "Số tiền rút phải là số hữu hạn lớn hơn 0!";
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        double normalized = BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(normalized) || normalized <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        if (this.balance < normalized) {
+            throw new InsufficientBalanceException("Số dư không đủ để rút tiền!", this.balance, normalized);
+        }
+
+        double newBalance = BigDecimal.valueOf(this.balance).subtract(BigDecimal.valueOf(normalized))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        this.balance = newBalance;
+        WalletTransaction wt = new WalletTransaction(WalletTransaction.Type.WITHDRAW, normalized, newBalance);
+        addWalletTransaction(wt);
+        return wt;
+    }
+
     // ── Số dư đang bị giữ bởi bid hiện tại ────────────────────────────────────
-    public double getHeldBalance() {
+    public synchronized double getHeldBalance() {
         if (Double.isNaN(heldBalance)) heldBalance = 0.0; // safety guard
         return heldBalance;
     }
-    public void setHeldBalance(double heldBalance) {
+    public synchronized void setHeldBalance(double heldBalance) {
         this.heldBalance = Math.max(0, heldBalance);
     }
 
     /** Tổng tài sản = khả dụng + đang bị giữ. Dùng để kiểm tra affordability. */
-    public double getTotalBalance() {
+    public synchronized double getTotalBalance() {
         return this.balance + this.heldBalance;
     }
 
@@ -57,7 +106,7 @@ public class Bidder extends User implements AuctionObserver {
      * Khóa một khoản tiền từ balance → heldBalance.
      * Gọi khi bidder thắng một lần đặt giá.
      */
-    public void holdFunds(double amount) {
+    public synchronized void holdFunds(double amount) {
         this.balance -= amount;
         this.heldBalance += amount;
     }
@@ -65,7 +114,7 @@ public class Bidder extends User implements AuctionObserver {
     /**
      * Giải phóng toàn bộ heldBalance → balance (hoàn tiền khi bị vượt hoặc hủy).
      */
-    public double releaseHeldFunds() {
+    public synchronized double releaseHeldFunds() {
         double released = this.heldBalance;
         this.balance    += released;
         this.heldBalance = 0.0;
@@ -77,11 +126,11 @@ public class Bidder extends User implements AuctionObserver {
     public void addTransaction(BidTransaction transaction) {
         this.transactionHistory.add(transaction);
     }
-    public List<WalletTransaction> getWalletHistory() {
+    public synchronized List<WalletTransaction> getWalletHistory() {
         if (walletHistory == null) walletHistory = new CopyOnWriteArrayList<>();
         return walletHistory;
     }
-    public void addWalletTransaction(WalletTransaction wt) {
+    public synchronized void addWalletTransaction(WalletTransaction wt) {
         if (walletHistory == null) walletHistory = new CopyOnWriteArrayList<>();
         walletHistory.add(0, wt); // thêm vào đầu để hiển thị mới nhất trước
     }

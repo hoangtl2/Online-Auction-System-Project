@@ -1,6 +1,7 @@
 package com.auction.server;
 
 import com.auction.exception.AuctionException;
+import com.auction.exception.InsufficientBalanceException;
 import com.auction.model.*;
 import com.auction.protocol.*;
 import com.auction.strategy.BidContext;
@@ -583,83 +584,54 @@ public class ClientHandler implements Runnable {
                 // ─── NẠP TIỀN ────────────────────────────────────────────────────────
             case DEPOSIT:
                 try {
-                    String depositData = (String) request.getPayload();
-                    String[] parts = depositData.split("\\|");
-                    if (parts.length < 2) {
+                    if (!(request.getPayload() instanceof String depositData)) {
                         return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
                     }
-                    String targetUser = parts[0];
-                    double amount = Double.parseDouble(parts[1]);
-
-                    if (!actor.getUserName().equals(targetUser)) return forbidden();
-                    if (actor instanceof Bidder bidder) {
-                        double newBalance = bidder.getBalance() + amount;
-                        bidder.setBalance(newBalance);
-                        // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
-                        WalletTransaction wt = new WalletTransaction(
-                                WalletTransaction.Type.DEPOSIT, amount, newBalance);
-                        bidder.addWalletTransaction(wt);
-                        ServerApp.getUserDAO().saveDataToFile();
-                        // Trả về WalletTransaction để client không cần tự tạo nữa
-                        return new Response(StatusType.SUCCESS, "Nạp tiền thành công!", wt);
-                    } else if (actor instanceof Seller seller) {
-                        double newBalance = seller.getBalance() + amount;
-                        seller.setBalance(newBalance);
-                        // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
-                        WalletTransaction wt = new WalletTransaction(
-                                WalletTransaction.Type.DEPOSIT, amount, newBalance);
-                        seller.addWalletTransaction(wt);
-                        ServerApp.getUserDAO().saveDataToFile();
-                        // Trả về WalletTransaction để client không cần tự tạo nữa
-                        return new Response(StatusType.SUCCESS, "Nạp tiền thành công!", wt);
+                    String[] parts = depositData.split("\\|", -1);
+                    if (parts.length != 2 || parts[1].isBlank()) {
+                        return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
                     }
-                    return new Response(StatusType.ERROR, "Không tìm thấy tài khoản.", null);
-                } catch (Exception e) {
-                    return new Response(StatusType.ERROR, "Lỗi khi nạp tiền: " + e.getMessage(), null);
+                    if (!actor.getUserName().equals(parts[0])) return forbidden();
+
+                    double amount = Double.parseDouble(parts[1].trim());
+                    if (!(actor instanceof Bidder) && !(actor instanceof Seller)) {
+                        return new Response(StatusType.ERROR, "Không tìm thấy tài khoản.", null);
+                    }
+                    WalletTransaction wt = (actor instanceof Bidder b)
+                            ? b.deposit(amount) : ((Seller) actor).deposit(amount);
+                    ServerApp.getUserDAO().saveDataToFile();
+                    return new Response(StatusType.SUCCESS, "Nạp tiền thành công!", wt);
+                } catch (NumberFormatException e) {
+                    return new Response(StatusType.ERROR, "Số tiền không hợp lệ.", null);
+                } catch (IllegalArgumentException e) {
+                    return new Response(StatusType.ERROR, e.getMessage(), null);
                 }
 
                 // ─── RÚT TIỀN ─────────────────────────────────────────────────────
             case WITHDRAW:
                 try {
-                    String withdrawData = (String) request.getPayload();
-                    String[] parts = withdrawData.split("\\|");
-                    if (parts.length < 2) {
+                    if (!(request.getPayload() instanceof String withdrawData)) {
                         return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
                     }
-                    String targetUser = parts[0];
-                    double amount = Double.parseDouble(parts[1]);
-
-                    if (!actor.getUserName().equals(targetUser)) return forbidden();
-                    if (actor instanceof Bidder bidder) {
-                        if (bidder.getBalance() < amount) {
-                            return new Response(StatusType.ERROR, "Số dư không đủ để rút tiền!", null);
-                        }
-                        double newBalance = bidder.getBalance() - amount;
-                        bidder.setBalance(newBalance);
-                        // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
-                        WalletTransaction wt = new WalletTransaction(
-                                WalletTransaction.Type.WITHDRAW, amount, newBalance);
-                        bidder.addWalletTransaction(wt);
-                        ServerApp.getUserDAO().saveDataToFile();
-                        return new Response(StatusType.SUCCESS, "Rút tiền thành công!", wt);
-                    } else if (actor instanceof Seller seller) {
-                        if (seller.getBalance() < amount) {
-                            return new Response(StatusType.ERROR, "Số dư không đủ để rút tiền!", null);
-                        }
-                        double newBalance = seller.getBalance() - amount;
-                        seller.setBalance(newBalance);
-                        // FIX BUG B: Tạo WalletTransaction trên server và persist vào User object
-                        WalletTransaction wt = new WalletTransaction(
-                                WalletTransaction.Type.WITHDRAW, amount, newBalance);
-                        seller.addWalletTransaction(wt);
-                        ServerApp.getUserDAO().saveDataToFile();
-                        return new Response(StatusType.SUCCESS, "Rút tiền thành công!", wt);
+                    String[] parts = withdrawData.split("\\|", -1);
+                    if (parts.length != 2 || parts[1].isBlank()) {
+                        return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
                     }
-                    return new Response(StatusType.ERROR, "Không tìm thấy tài khoản.", null);
-                } catch (Exception e) {
-                    return new Response(StatusType.ERROR, "Lỗi khi rút tiền: " + e.getMessage(), null);
-                }
+                    if (!actor.getUserName().equals(parts[0])) return forbidden();
 
+                    double amount = Double.parseDouble(parts[1].trim());
+                    if (!(actor instanceof Bidder) && !(actor instanceof Seller)) {
+                        return new Response(StatusType.ERROR, "Không tìm thấy tài khoản.", null);
+                    }
+                    WalletTransaction wt = (actor instanceof Bidder b)
+                            ? b.withdraw(amount) : ((Seller) actor).withdraw(amount);
+                    ServerApp.getUserDAO().saveDataToFile();
+                    return new Response(StatusType.SUCCESS, "Rút tiền thành công!", wt);
+                } catch (NumberFormatException e) {
+                    return new Response(StatusType.ERROR, "Số tiền không hợp lệ.", null);
+                } catch (IllegalArgumentException | InsufficientBalanceException e) {
+                    return new Response(StatusType.ERROR, e.getMessage(), null);
+                }
 
                 // ─── CẬP NHẬT HỒ SƠ ──────────────────────────────────────────────
             case UPDATE_PROFILE:
