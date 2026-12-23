@@ -4,13 +4,16 @@ import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.Auction;
 import com.auction.model.AuctionStatus;
-import com.auction.model.Bidder;
+import com.auction.model.Admin;
+import com.auction.model.Seller;
 import com.auction.model.User;
 import com.auction.protocol.ActionType;
 import com.auction.protocol.Request;
 import com.auction.protocol.StatusType;
 import com.auction.utils.AppContext;
 import com.auction.utils.CurrencyFormatter;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.animation.ScaleTransition;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -31,7 +34,8 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.Map;
+import java.util.HashMap;
 
 public class AuctionListController {
     @FXML private BorderPane rootPane;
@@ -44,6 +48,9 @@ public class AuctionListController {
 
     private List<Auction> allAuctions;
     private User currentUser;
+    private final Map<Label, Auction> timerLabels = new HashMap<>();
+    private final Timeline countdownTimer = new Timeline(
+            new KeyFrame(Duration.seconds(1), e -> timerLabels.forEach(this::updateTimer)));
     // 0=Mới nhất, 1=Giá cao, 2=Giá thấp
     private int sortMode = 0;
     private static final String[] SORT_LABELS = { "⇅  Mới nhất", "↑  Giá cao", "↓  Giá thấp" };
@@ -59,11 +66,12 @@ public class AuctionListController {
         comboStatus.setOnAction(e -> applyFilter());
         if (txtSearch != null) txtSearch.textProperty().addListener((o, ov, nv) -> applyFilter());
 
+        countdownTimer.setCycleCount(Timeline.INDEFINITE);
+        countdownTimer.play();
         NetworkClient.getInstance().addEventListener("auctionList", response -> {
             Platform.runLater(() -> {
                 if (response == null) return;
-                if (UIUtils.handleForceLogout(response, currentUser, rootPane,
-                        () -> NetworkClient.getInstance().removeEventListener("auctionList"))) return;
+                if (UIUtils.handleForceLogout(response, currentUser, rootPane, this::cleanup)) return;
                 if (UIUtils.handleConnectionEvent(response, rootPane,
                         () -> NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null)))) return;
 
@@ -135,6 +143,7 @@ public class AuctionListController {
     @FXML public void onSearchClick(ActionEvent event) { applyFilter(); }
 
     private void renderGrid(List<Auction> list) {
+        timerLabels.clear();
         auctionGrid.getChildren().clear();
         if (list.isEmpty()) {
             Label empty = new Label("Không có phiên đấu giá nào.");
@@ -177,6 +186,7 @@ public class AuctionListController {
 
         // Timer
         Label timer = new Label();
+        timerLabels.put(timer, auction);
         updateTimer(timer, auction);
         timer.setStyle("-fx-background-color: rgba(0,0,0,0.65); -fx-text-fill: white; -fx-font-size: 10px; -fx-padding: 3 7; -fx-background-radius: 4;");
         StackPane.setAlignment(timer, Pos.TOP_RIGHT);
@@ -206,33 +216,30 @@ public class AuctionListController {
         priceCol.getChildren().addAll(lp, lv);
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
-        Button btn = new Button();
-        boolean isSeller = currentUser instanceof com.auction.model.Seller;
-        boolean isOwn = isSeller && auction.getSeller().getUserName().equals(currentUser.getUserName());
-
-        if (isOwn) {
-            btn.setText("Của tôi");
-            btn.setDisable(true);
-            btn.setStyle("-fx-background-color: #2A2A2A; -fx-text-fill: #666; -fx-background-radius: 4; -fx-padding: 6 12;");
-        } else {
-            btn.setText("Xem →");
-            btn.getStyleClass().add("btn-outline");
-            btn.setOnAction(e -> openDetail(auction));
-        }
+        Button btn = new Button("Xem →");
+        btn.getStyleClass().add("btn-outline");
+        btn.setOnAction(e -> openDetail(auction));
         botRow.getChildren().addAll(priceCol, sp, btn);
         info.getChildren().addAll(lblCat, lblTitle, lblSeller, botRow);
         card.getChildren().addAll(imgBox, info);
 
         card.setOnMouseEntered(e -> { ScaleTransition st = new ScaleTransition(Duration.millis(180), card); st.setToX(1.02); st.setToY(1.02); st.play(); });
         card.setOnMouseExited(e -> { ScaleTransition st = new ScaleTransition(Duration.millis(180), card); st.setToX(1.0); st.setToY(1.0); st.play(); });
-        if (!isOwn) card.setOnMouseClicked(e -> openDetail(auction));
+        card.setOnMouseClicked(e -> openDetail(auction));
         return card;
     }
 
     private void updateTimer(Label lbl, Auction a) {
-        long secs = ChronoUnit.SECONDS.between(LocalDateTime.now(), a.getEndTime());
-        if (secs <= 0) lbl.setText("KẾT THÚC");
-        else { long h = secs/3600, m=(secs%3600)/60, s=secs%60; lbl.setText(String.format("%02d:%02d:%02d",h,m,s)); }
+        boolean upcoming = a.getStatus() == AuctionStatus.APPROVED;
+        LocalDateTime target = upcoming ? a.getStartTime() : a.getEndTime();
+        long secs = Math.max(0, ChronoUnit.SECONDS.between(LocalDateTime.now(), target));
+        if (a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID
+                || (!upcoming && secs == 0)) {
+            lbl.setText("KẾT THÚC");
+            return;
+        }
+        lbl.setText(String.format(upcoming ? "BĐ: %02d:%02d:%02d" : "%02d:%02d:%02d",
+                secs / 3600, (secs % 3600) / 60, secs % 60));
     }
 
     private String getStatusLabel(Auction a) {
@@ -256,9 +263,14 @@ public class AuctionListController {
         };
     }
 
+    private void cleanup() {
+        countdownTimer.stop();
+        timerLabels.clear();
+        NetworkClient.getInstance().removeEventListener("auctionList");
+    }
+
     private void openDetail(Auction auction) {
         try {
-            NetworkClient.getInstance().removeEventListener("auctionList");
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/auction/view/AuctionDetail.fxml"));
             Parent root = loader.load();
             AuctionDetailController ctrl = loader.getController();
@@ -268,6 +280,7 @@ public class AuctionListController {
             double _h = stage.getHeight();
             double _x = stage.getX();
             double _y = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w);
             stage.setHeight(_h);
@@ -277,16 +290,18 @@ public class AuctionListController {
     }
 
     @FXML public void onBackClick(ActionEvent event) {
-        NetworkClient.getInstance().removeEventListener("auctionList");
         try {
             User u = AppContext.getCurrentUser();
-            String path = (u instanceof com.auction.model.Seller) ? "/com/auction/view/SellerDashboard.fxml" : "/com/auction/view/BidderDashboard.fxml";
+            String path = u instanceof Admin ? "/com/auction/view/AdminDashboard.fxml"
+                    : u instanceof Seller ? "/com/auction/view/SellerDashboard.fxml"
+                    : "/com/auction/view/BidderDashboard.fxml";
             Parent root = FXMLLoader.load(getClass().getResource(path));
             Stage stage = (Stage) ((Node)event.getSource()).getScene().getWindow();
             double _w2 = stage.getWidth();
             double _h2 = stage.getHeight();
             double _x2 = stage.getX();
             double _y2 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w2);
             stage.setHeight(_h2);

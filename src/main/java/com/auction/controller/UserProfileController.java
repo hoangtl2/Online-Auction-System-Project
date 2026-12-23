@@ -150,7 +150,9 @@ public class UserProfileController {
                 boolean isFinished = auc.getStatus() == AuctionStatus.FINISHED
                         || auc.getStatus() == AuctionStatus.PAID;
                 String label;
-                if (isFinished) {
+                if (auc.getStatus() == AuctionStatus.CANCELED) {
+                    label = "🚫 ĐÃ HỦY";
+                } else if (isFinished) {
                     label = isWinner ? "✅ ĐÃ THẮNG" : "❌ THUA";
                 } else {
                     label = isWinner ? "🏆 ĐANG THẮNG" : "⚠ BỊ VƯỢT";
@@ -182,14 +184,17 @@ public class UserProfileController {
             tblHistory.setItems(FXCollections.observableArrayList(history));
         }
         int total = history.size();
+        long participated = history.stream()
+                .map(tx -> tx.getAuction().getAuctionId()).distinct().count();
         long wins = history.stream()
                 .filter(tx -> {
                     Auction a = tx.getAuction();
                     return (a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID)
                             && a.getHighestBidder() != null
                             && a.getHighestBidder().getUserName().equals(bidder.getUserName());
-                }).count();
-        int rate = total > 0 ? (int)(wins * 100 / total) : 0;
+                })
+                .map(tx -> tx.getAuction().getAuctionId()).distinct().count();
+        int rate = participated > 0 ? (int)(wins * 100 / participated) : 0;
 
         if (lblTotalBids != null) lblTotalBids.setText(String.valueOf(total));
         if (lblWinCount  != null) lblWinCount.setText(String.valueOf(wins));

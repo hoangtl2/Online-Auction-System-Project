@@ -64,7 +64,7 @@ public class BidderDashboardController {
     @FXML private TableColumn<BidTransaction, String> colItem;
     @FXML private TableColumn<BidTransaction, String> colDate;
     @FXML private TableColumn<BidTransaction, String> colAmount;
-    @FXML private TableColumn<BidTransaction, BidTransaction> colStatus;
+    @FXML private TableColumn<BidTransaction, Auction> colStatus;
 
     private Bidder currentUser;
     private ObservableList<Auction> auctionData = FXCollections.observableArrayList();
@@ -271,17 +271,25 @@ public class BidderDashboardController {
                 new SimpleStringProperty(d.getValue().getTimestamp().format(dtf)));
         colAmount.setCellValueFactory(d ->
                 new SimpleStringProperty(CurrencyFormatter.format(d.getValue().getBidAmount())));
-        colStatus.setCellValueFactory(d -> new SimpleObjectProperty<>(d.getValue()));
+        colStatus.setCellValueFactory(d -> {
+            Auction snapshot = d.getValue().getAuction();
+            Auction live = auctionData.stream()
+                    .filter(a -> a.getAuctionId().equals(snapshot.getAuctionId()))
+                    .findFirst().orElse(snapshot);
+            return new SimpleObjectProperty<>(live);
+        });
         colStatus.setCellFactory(tc -> new TableCell<>() {
-            @Override protected void updateItem(BidTransaction tx, boolean empty) {
-                super.updateItem(tx, empty);
-                if (empty || tx == null) { setGraphic(null); return; }
-                Auction a = tx.getAuction();
+            @Override protected void updateItem(Auction a, boolean empty) {
+                super.updateItem(a, empty);
+                if (empty || a == null) { setGraphic(null); return; }
                 boolean win = a.getHighestBidder() != null &&
                         a.getHighestBidder().getUserName().equals(currentUser.getUserName());
                 boolean done = a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID;
                 Label badge = new Label();
-                if (done) {
+                if (a.getStatus() == AuctionStatus.CANCELED) {
+                    badge.setText("🚫 ĐÃ HỦY");
+                    badge.setStyle("-fx-text-fill:#e74c3c;-fx-font-weight:bold;");
+                } else if (done) {
                     badge.setText(win ? "✅ ĐÃ THẮNG" : "❌ THUA");
                     badge.setStyle("-fx-text-fill:" + (win ? "#27ae60" : "#e74c3c") + ";-fx-font-weight:bold;");
                 } else {
@@ -313,7 +321,11 @@ public class BidderDashboardController {
                 .filter(a -> a.getStatus() == AuctionStatus.RUNNING
                         || a.getStatus() == AuctionStatus.OPEN
                         || a.getStatus() == AuctionStatus.APPROVED)
-                .filter(a -> a.getItem().getNameItem().toLowerCase().contains(kw))
+                .filter(a -> a.getItem() != null)
+                .filter(a -> kw.isEmpty()
+                        || (a.getItem().getNameItem() != null && a.getItem().getNameItem().toLowerCase().contains(kw))
+                        || (a.getSeller() != null && a.getSeller().getUserName() != null
+                            && a.getSeller().getUserName().toLowerCase().contains(kw)))
                 .filter(a -> "Tất cả".equals(cat) || a.getItem().getClass().getSimpleName().equals(cat))
                 .limit(3)
                 .collect(Collectors.toList());
@@ -398,7 +410,8 @@ public class BidderDashboardController {
                 (isBig ? "19" : "14") + "px;");
         lblTitle.setWrapText(true);
 
-        Label lblSeller = new Label("Người bán: " + auction.getSeller().getUserName());
+        String seller = auction.getSeller() == null ? null : auction.getSeller().getUserName();
+        Label lblSeller = new Label("Người bán: " + (seller == null ? "—" : seller));
         lblSeller.setStyle("-fx-text-fill:#666;-fx-font-size:11px;");
 
         HBox botRow = new HBox();

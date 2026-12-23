@@ -138,9 +138,11 @@ public class MyAuctionsController {
     private void renderTable() {
         if (currentUser == null) return;
         List<BidTransaction> txHistory = currentUser.getTransactionHistory();
+        List<MyAuctionRow> allParticipatedRows = new ArrayList<>();
         if (txHistory == null || txHistory.isEmpty()) {
             rows.clear();
-            updateStats();
+            lblCount.setText("(0 phiên)");
+            updateStats(allParticipatedRows);
             return;
         }
 
@@ -171,25 +173,28 @@ public class MyAuctionsController {
             // Xác định trạng thái
             String statusLabel = resolveStatus(auction);
 
-            // Áp dụng filter
-            if ("Đang dẫn đầu".equals(filter) && !statusLabel.contains("DẪN ĐẦU")) continue;
-            if ("Đang bị vượt".equals(filter) && !statusLabel.contains("BỊ VƯỢT")) continue;
-            if ("Đã thắng".equals(filter) && !statusLabel.contains("THẮNG")) continue;
-            if ("Đã kết thúc".equals(filter) && !statusLabel.contains("KẾT THÚC") && !statusLabel.contains("THẮNG")) continue;
-
             MyAuctionRow row = new MyAuctionRow();
             row.auction = auction;
             row.itemName = auction.getItem().getNameItem();
             row.statusLabel = statusLabel;
             row.myBid = CurrencyFormatter.format(myHighestBid);
             row.currentBid = CurrencyFormatter.format(auction.getCurrentHighestBid());
-            row.endTime = formatTime(auction.getEndTime());
+            row.endTime = formatTime(auction);
+            allParticipatedRows.add(row);
+
+            // Áp dụng filter
+            if ("Đang dẫn đầu".equals(filter) && !statusLabel.contains("DẪN ĐẦU")) continue;
+            if ("Đang bị vượt".equals(filter) && !statusLabel.contains("BỊ VƯỢT")) continue;
+            if ("Đã thắng".equals(filter) && !statusLabel.contains("THẮNG")) continue;
+            if ("Đã kết thúc".equals(filter) && !statusLabel.contains("KẾT THÚC") && !statusLabel.contains("THẮNG")
+                    && auction.getStatus() != AuctionStatus.CANCELED) continue;
+
             newRows.add(row);
         }
 
         rows.setAll(newRows);
         lblCount.setText("(" + newRows.size() + " phiên)");
-        updateStats();
+        updateStats(allParticipatedRows);
     }
 
     private String resolveStatus(Auction auction) {
@@ -210,7 +215,12 @@ public class MyAuctionsController {
         return "📉 BỊ VƯỢT";
     }
 
-    private String formatTime(LocalDateTime endTime) {
+    private String formatTime(Auction auction) {
+        if (auction == null) return "N/A";
+        if (auction.getStatus() == AuctionStatus.CANCELED) return "ĐÃ HỦY";
+        if (auction.getStatus() == AuctionStatus.FINISHED || auction.getStatus() == AuctionStatus.PAID)
+            return "ĐÃ KẾT THÚC";
+        LocalDateTime endTime = auction.getEndTime();
         if (endTime == null) return "N/A";
         long secs = ChronoUnit.SECONDS.between(LocalDateTime.now(), endTime);
         if (secs <= 0) return "ĐÃ KẾT THÚC";
@@ -220,14 +230,14 @@ public class MyAuctionsController {
 
     private void updateCountdowns() {
         // Re-render countdown mỗi giây mà không gửi thêm request
-        rows.forEach(row -> row.endTime = formatTime(row.auction != null ? row.auction.getEndTime() : null));
+        rows.forEach(row -> row.endTime = formatTime(row.auction));
         tableAuctions.refresh();
     }
 
-    private void updateStats() {
-        long leading = rows.stream().filter(r -> r.statusLabel.contains("DẪN ĐẦU")).count();
-        long outbid  = rows.stream().filter(r -> r.statusLabel.contains("BỊ VƯỢT")).count();
-        long won     = rows.stream().filter(r -> r.statusLabel.contains("THẮNG")).count();
+    private void updateStats(List<MyAuctionRow> allParticipatedRows) {
+        long leading = allParticipatedRows.stream().filter(r -> r.statusLabel.contains("DẪN ĐẦU")).count();
+        long outbid  = allParticipatedRows.stream().filter(r -> r.statusLabel.contains("BỊ VƯỢT")).count();
+        long won     = allParticipatedRows.stream().filter(r -> r.statusLabel.contains("THẮNG")).count();
         lblLeading.setText(String.valueOf(leading));
         lblOutbid.setText(String.valueOf(outbid));
         lblWon.setText(String.valueOf(won));
