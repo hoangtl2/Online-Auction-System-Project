@@ -166,19 +166,9 @@ public class Bidder extends User implements AuctionObserver {
     }
 
     public void placeBid(Auction auction, double amount) throws AuctionException {
-        if(amount > this.getBalance()){
-            throw new InsufficientBalanceException(
-                    "Số dư không đủ! Bạn còn: $" + this.getBalance(),
-                    this.getBalance(),
-                    amount
-            );
-        }
         BidTransaction newTransaction = new BidTransaction(auction,this,amount);
         auction.processBid(newTransaction);
-        // đã sửa level 1: Trừ balance khi đặt giá thành công
-        this.balance -= amount;
         System.out.println("Bidder " + this.getUserName() + " đã đấu giá thành công " + amount + " vào phiên " + auction.getAuctionId());
-        this.addTransaction(newTransaction);
     }
     public void setupAutoBid(Auction auction, double maxBid, double increment)
             throws AuctionException {

@@ -32,15 +32,17 @@ public class AutoBidStrategy implements BidStrategy {
         Objects.requireNonNull(auction, "Phiên đấu giá (Auction) không được null");
 
         synchronized (auction) {
-            // 1. Từ chối lượt đặt giá quá hạn để ServerApp xử lý đóng phiên.
-            if (LocalDateTime.now().isAfter(auction.getEndTime())) {
+            // 1. Kiểm tra thời gian đấu giá.
+            if (auction.getStartTime() != null && LocalDateTime.now().isBefore(auction.getStartTime())) {
+                throw new AuctionClosedException("AutoBid: Phiên đấu giá chưa bắt đầu!");
+            }
+            if (auction.getEndTime() != null && LocalDateTime.now().isAfter(auction.getEndTime())) {
                 throw new AuctionFinishedException("AutoBid: Phiên đấu giá đã kết thúc vào lúc " + auction.getEndTime());
             }
 
             // 2. Kiểm tra trạng thái hoạt động của phiên đấu giá
             if (auction.getStatus() != AuctionStatus.RUNNING
-                    && auction.getStatus() != AuctionStatus.OPEN
-                    && auction.getStatus() != AuctionStatus.APPROVED) {
+                    && auction.getStatus() != AuctionStatus.OPEN) {
                 throw new AuctionClosedException(
                         "AutoBid: Phiên đấu giá không ở trạng thái hoạt động. Trạng thái: " + auction.getStatus()
                 );

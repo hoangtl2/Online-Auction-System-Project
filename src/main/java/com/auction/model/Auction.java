@@ -176,13 +176,16 @@ public class Auction extends Entity implements Serializable {
     }
 
     private double validateBid(BidTransaction transaction) throws AuctionException {
-        if (LocalDateTime.now().isAfter(this.endTime)) {
+        if (this.startTime != null && LocalDateTime.now().isBefore(this.startTime)) {
+            throw new AuctionClosedException("Phiên đấu giá chưa bắt đầu!");
+        }
+
+        if (this.endTime != null && LocalDateTime.now().isAfter(this.endTime)) {
             throw new AuctionFinishedException("Phiên đấu giá đã kết thúc vào lúc " + this.endTime);
         }
 
         if (this.status != AuctionStatus.RUNNING
-                && this.status != AuctionStatus.OPEN
-                && this.status != AuctionStatus.APPROVED) {
+                && this.status != AuctionStatus.OPEN) {
             throw new AuctionClosedException("Phiên đấu giá không ở trạng thái hoạt động. Trạng thái: " + this.status);
         }
 
@@ -461,21 +464,28 @@ public class Auction extends Entity implements Serializable {
     }
 
     public synchronized void registerAutoBid(Bidder bidder, double maxBid, double increment) throws AuctionException {
-        if (this.status == AuctionStatus.FINISHED
-                || this.status == AuctionStatus.CANCELED
-                || this.status == AuctionStatus.PAID) {
-            throw new AuctionClosedException("Lỗi: Không thể cài Auto-bid vì phiên đấu giá đã kết thúc!");
+        if (this.status != AuctionStatus.RUNNING
+                && this.status != AuctionStatus.OPEN) {
+            throw new AuctionClosedException("Phiên đấu giá không ở trạng thái hoạt động. Trạng thái: " + this.status);
+        }
+
+        if (this.startTime != null && LocalDateTime.now().isBefore(this.startTime)) {
+            throw new AuctionClosedException("Phiên đấu giá chưa bắt đầu!");
+        }
+
+        if (this.endTime != null && LocalDateTime.now().isAfter(this.endTime)) {
+            throw new AuctionFinishedException("Phiên đấu giá đã kết thúc vào lúc " + this.endTime);
         }
 
         if (bidder.getId().equals(this.seller.getId())) {
             throw new InvalidBidException("Người bán không được thiết lập Auto-bid cho sản phẩm của mình!");
         }
 
-        if (maxBid <= this.currentHighestBid) {
+        if (!Double.isFinite(maxBid) || maxBid <= this.currentHighestBid) {
             throw new InvalidBidException("Giá tối đa (Max Bid) phải lớn hơn giá hiện tại!");
         }
 
-        if (increment <= 0) {
+        if (!Double.isFinite(increment) || increment <= 0) {
             throw new InvalidBidException("Bước giá (Increment) phải là một số lớn hơn 0!");
         }
 
