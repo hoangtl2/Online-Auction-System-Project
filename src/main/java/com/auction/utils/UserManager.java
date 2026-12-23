@@ -10,8 +10,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 public class UserManager {
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
     private static volatile UserManager instance;
     private final Map<String, User> users = new ConcurrentHashMap<>();
 
@@ -30,6 +32,22 @@ public class UserManager {
             }
         }
         return instance;
+    }
+
+    public static boolean isValidEmail(String email) {
+        return email != null && !email.isBlank() && !email.contains("|") && EMAIL_PATTERN.matcher(email).matches();
+    }
+
+    public static String validateRegistration(String username, String password, String email) {
+        if (username == null || username.isBlank() || username.length() < 3 || username.contains("|")
+                || !username.equals(username.trim()) || username.chars().anyMatch(Character::isWhitespace)) {
+            return "Tên đăng nhập phải có ít nhất 3 ký tự, không chứa khoảng trắng hoặc dấu |.";
+        }
+        if (password == null || password.length() < 4) {
+            return "Mật khẩu phải có ít nhất 4 ký tự.";
+        }
+        if (!isValidEmail(email)) return "Email không hợp lệ.";
+        return null;
     }
 
     // Xử lý đăng nhập với exception handling
@@ -59,6 +77,7 @@ public class UserManager {
      * adminCode chỉ cần thiết khi role = "Admin".
      */
     public boolean register(String username, String password, String email, String role, String adminCode) {
+        if (validateRegistration(username, password, email) != null) return false;
         User user;
         if ("Admin".equalsIgnoreCase(role)) {
             String invitation = System.getenv("AUCTION_ADMIN_INVITE_CODE");
