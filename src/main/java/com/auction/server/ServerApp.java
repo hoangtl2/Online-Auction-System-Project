@@ -91,38 +91,46 @@ public class ServerApp {
         if (AuctionManager.getInstance().getAllAuctions().isEmpty()) {
             System.out.println("⚠️ Không có dữ liệu cũ, đang tạo sản phẩm mẫu để demo...");
             try {
-                com.auction.model.Seller demoSeller = (com.auction.model.Seller)
-                        com.auction.utils.UserManager.getInstance().getUser("seller");
-                if (demoSeller == null) {
-                    demoSeller = new com.auction.model.Seller("seller", "123", "seller@gmail.com");
-                    com.auction.utils.UserManager.getInstance().addUser(demoSeller);
+                User existing = UserManager.getInstance().getUser("seller");
+                Seller demoSeller;
+                if (existing instanceof Seller s) {
+                    demoSeller = s;
+                } else if (existing == null) {
+                    demoSeller = new Seller("seller", "123456", "seller@gmail.com");
+                    UserManager.getInstance().addUser(demoSeller);
+                    userDAO.saveDataToFile();
+                } else {
+                    System.err.println("⚠️ Bỏ qua tạo sản phẩm mẫu vì tài khoản 'seller' không phải là Seller.");
+                    demoSeller = null;
                 }
 
-                com.auction.model.Art art = new com.auction.model.Art(
-                    "Tranh Đêm Đầy Sao (Phiên bản kỹ thuật số)", "Tác phẩm nổi tiếng của Van Gogh.",
-                    1500.0, "Vincent van Gogh", 1889);
-                Auction auction1 = AuctionManager.getInstance().createAuction(
-                    art, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(2));
-                auction1.setStatus(AuctionStatus.RUNNING);
-                AuctionManager.getInstance().updateAuction(auction1);
-                scheduleAutoClose(auction1);
+                if (demoSeller != null) {
+                    com.auction.model.Art art = new com.auction.model.Art(
+                        "Tranh Đêm Đầy Sao (Phiên bản kỹ thuật số)", "Tác phẩm nổi tiếng của Van Gogh.",
+                        1500.0, "Vincent van Gogh", 1889);
+                    Auction auction1 = AuctionManager.getInstance().createAuction(
+                        art, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(2));
+                    auction1.setStatus(AuctionStatus.RUNNING);
+                    AuctionManager.getInstance().updateAuction(auction1);
+                    scheduleAutoClose(auction1);
 
-                com.auction.model.Electronics elec = new com.auction.model.Electronics(
-                    "MacBook Pro M3 Max 16-inch", "Chip M3 Max, 48GB RAM, 1TB SSD, màu Space Black.",
-                    3500.0, "Apple", 12);
-                Auction auction2 = AuctionManager.getInstance().createAuction(
-                    elec, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(1));
-                auction2.setStatus(AuctionStatus.RUNNING);
-                AuctionManager.getInstance().updateAuction(auction2);
-                scheduleAutoClose(auction2);
+                    com.auction.model.Electronics elec = new com.auction.model.Electronics(
+                        "MacBook Pro M3 Max 16-inch", "Chip M3 Max, 48GB RAM, 1TB SSD, màu Space Black.",
+                        3500.0, "Apple", 12);
+                    Auction auction2 = AuctionManager.getInstance().createAuction(
+                        elec, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(1));
+                    auction2.setStatus(AuctionStatus.RUNNING);
+                    AuctionManager.getInstance().updateAuction(auction2);
+                    scheduleAutoClose(auction2);
 
-                com.auction.model.Vehicle car = new com.auction.model.Vehicle(
-                    "Ferrari 488 GTB 2022", "Siêu xe Ferrari 488 GTB, màu đỏ Rosso Corsa.",
-                    85000.0, "V8 Turbo", 12500.0);
-                AuctionManager.getInstance().createAuction(
-                    car, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(5));
+                    com.auction.model.Vehicle car = new com.auction.model.Vehicle(
+                        "Ferrari 488 GTB 2022", "Siêu xe Ferrari 488 GTB, màu đỏ Rosso Corsa.",
+                        85000.0, "V8 Turbo", 12500.0);
+                    AuctionManager.getInstance().createAuction(
+                        car, demoSeller, LocalDateTime.now(), LocalDateTime.now().plusDays(5));
 
-                System.out.println("✅ Đã tạo 3 sản phẩm mẫu (2 RUNNING + 1 PENDING_APPROVAL)");
+                    System.out.println("✅ Đã tạo 3 sản phẩm mẫu (2 RUNNING + 1 PENDING_APPROVAL)");
+                }
             } catch (Exception e) {
                 System.err.println("❌ Lỗi tạo hàng mẫu: " + e.getMessage());
             }
