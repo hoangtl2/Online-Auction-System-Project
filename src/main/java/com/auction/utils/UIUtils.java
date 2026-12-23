@@ -1,5 +1,17 @@
 package com.auction.utils;
 
+import com.auction.client.NetworkClient;
+import com.auction.model.User;
+import com.auction.notification.NotificationService;
+import com.auction.protocol.Response;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.stage.Stage;
+
+import java.io.IOException;
+
 import javafx.animation.FadeTransition;
 import javafx.concurrent.Task;
 import javafx.geometry.Pos;
@@ -12,6 +24,66 @@ import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
 public class UIUtils {
+
+    public static boolean handleForceLogout(Response response, User currentUser, Node anchor, Runnable cleanup) {
+        if (response == null || response.getMessage() == null
+                || !response.getMessage().startsWith("FORCE_LOGOUT|")) return false;
+
+        String[] parts = response.getMessage().split("\\|", 2);
+        if (parts.length == 2 && currentUser != null && parts[1].equals(currentUser.getUserName())) {
+            if (cleanup != null) cleanup.run();
+            NetworkClient.getInstance().removeAllListeners();
+            AppContext.logout();
+
+            if (anchor != null && anchor.getScene() != null && anchor.getScene().getWindow() instanceof Stage stage) {
+                double _w = stage.getWidth(), _h = stage.getHeight();
+                double _x = stage.getX(), _y = stage.getY();
+                try {
+                    Parent root = FXMLLoader.load(UIUtils.class.getResource("/com/auction/view/Login.fxml"));
+                    stage.setScene(new Scene(root));
+                    stage.setWidth(_w);
+                    stage.setHeight(_h);
+                    stage.setX(_x);
+                    stage.setY(_y);
+                } catch (IOException ex) {
+                    ex.printStackTrace();
+                }
+                Alert alert = new Alert(Alert.AlertType.WARNING);
+                alert.setTitle("Tài khoản bị khóa");
+                alert.setHeaderText(null);
+                alert.setContentText("Tài khoản của bạn đã bị Admin khóa.\nBạn đã được đăng xuất tự động.");
+                alert.show();
+            }
+        }
+        return true;
+    }
+
+    public static boolean handleConnectionEvent(Response response, Node anchor, Runnable onRestored) {
+        String msg = response != null ? response.getMessage() : null;
+        if ("CONNECTION_LOST".equals(msg)) {
+            if (anchor != null && anchor.getScene() != null) {
+                NotificationService.get().warning("⚠️ Mất kết nối tới server. Đang thử kết nối lại...", anchor);
+            }
+            return true;
+        }
+        if ("CONNECTION_RESTORED".equals(msg)) {
+            if (onRestored != null) onRestored.run();
+            if (anchor != null && anchor.getScene() != null) {
+                NotificationService.get().success("✅ Đã kết nối lại với server.", anchor);
+            }
+            return true;
+        }
+        if ("CONNECTION_FAILED".equals(msg)) {
+            Alert alert = new Alert(Alert.AlertType.ERROR);
+            alert.setTitle("❌ Mất kết nối");
+            alert.setHeaderText(null);
+            alert.setContentText(response.getData() != null ? response.getData().toString()
+                    : "Không thể kết nối tới server. Vui lòng khởi động lại ứng dụng.");
+            alert.show();
+            return true;
+        }
+        return false;
+    }
 
     public static void applyFadeIn(Node node) {
         FadeTransition ft = new FadeTransition(Duration.millis(500), node);

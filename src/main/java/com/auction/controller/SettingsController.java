@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.Bidder;
 import com.auction.model.Seller;
@@ -79,39 +80,10 @@ public class SettingsController {
         // Dùng addEventListener (không ghi đè listener khác)
         NetworkClient.getInstance().addEventListener(LISTENER_KEY, response -> {
             Platform.runLater(() -> {
-                String msg = response.getMessage();
-
-                // FIX: Xử lý FORCE_LOGOUT — user bị admin khóa khi đang ở Settings
-                if (msg != null && msg.startsWith("FORCE_LOGOUT|")) {
-                    String logoutTarget = msg.split("\\|")[1];
-                    if (currentUser != null && logoutTarget.equals(currentUser.getUserName())) {
-                        NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
-                        AppContext.logout();
-                        try {
-                            Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/Login.fxml"));
-                            Stage stage = (Stage) (rootPane.getScene() != null
-                                    ? rootPane.getScene().getWindow() : null);
-                            if (stage != null) {
-                                double _w = stage.getWidth();
-                                double _h = stage.getHeight();
-                                double _x = stage.getX();
-                                double _y = stage.getY();
-                                stage.setScene(new Scene(root));
-                                stage.setWidth(_w);
-                                stage.setHeight(_h);
-                                stage.setX(_x);
-                                stage.setY(_y);
-                                javafx.scene.control.Alert alert = new javafx.scene.control.Alert(
-                                        javafx.scene.control.Alert.AlertType.WARNING);
-                                alert.setTitle("⚠️ Tài khoản bị khóa");
-                                alert.setHeaderText(null);
-                                alert.setContentText("🚫 Tài khoản của bạn đã bị Admin khóa.\nBạn đã được đăng xuất tự động.");
-                                alert.show();
-                            }
-                        } catch (java.io.IOException ex) { ex.printStackTrace(); }
-                    }
-                    return;
-                }
+                if (response == null) return;
+                if (UIUtils.handleForceLogout(response, currentUser, rootPane,
+                        () -> NetworkClient.getInstance().removeEventListener(LISTENER_KEY))) return;
+                if (UIUtils.handleConnectionEvent(response, rootPane, null)) return;
 
                 if (response.getStatus() == StatusType.SUCCESS) {
                     if (response.getData() instanceof User updatedUser) {

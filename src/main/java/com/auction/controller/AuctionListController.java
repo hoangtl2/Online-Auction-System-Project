@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.Auction;
 import com.auction.model.AuctionStatus;
@@ -60,6 +61,12 @@ public class AuctionListController {
 
         NetworkClient.getInstance().addEventListener("auctionList", response -> {
             Platform.runLater(() -> {
+                if (response == null) return;
+                if (UIUtils.handleForceLogout(response, currentUser, rootPane,
+                        () -> NetworkClient.getInstance().removeEventListener("auctionList"))) return;
+                if (UIUtils.handleConnectionEvent(response, rootPane,
+                        () -> NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null)))) return;
+
                 if (response.getStatus() == StatusType.SUCCESS && response.getData() instanceof List) {
                     List<?> data = (List<?>) response.getData();
                     if (data.isEmpty() || data.get(0) instanceof Auction) {

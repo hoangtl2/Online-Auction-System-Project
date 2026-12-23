@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.protocol.ActionType;
@@ -123,6 +124,11 @@ public class SellerDashboardController {
 
     @SuppressWarnings("unchecked")
     private void handleResponse(com.auction.protocol.Response response) {
+        if (response == null) return;
+        if (UIUtils.handleForceLogout(response, currentUser, rootPane, this::cleanup)) return;
+        if (UIUtils.handleConnectionEvent(response, rootPane,
+                () -> NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null)))) return;
+
         if (response.getStatus() != StatusType.SUCCESS) return;
 
         Object data = response.getData();
@@ -249,36 +255,6 @@ public class SellerDashboardController {
                 Platform.runLater(() -> showAlert("🚫 Phiên bị từ chối bởi Admin",
                         "Phiên đấu giá sản phẩm \"" + itemName + "\" đã bị Admin từ chối.\n"
                                 + "Vui lòng kiểm tra lại thông tin và đăng lại sản phẩm!"));
-            }
-        }
-
-
-        // BUG #8 FIX: Nhận FORCE_LOGOUT → tự đăng xuất nếu username khớp
-        if (msg != null && msg.startsWith("FORCE_LOGOUT|")) {
-            String logoutTarget = msg.split("\\|")[1];
-            if (logoutTarget.equals(currentUser.getUserName())) {
-                NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
-                AppContext.logout();
-                try {
-                    Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/Login.fxml"));
-                    Stage stage = (Stage) rootPane.getScene().getWindow();
-                    double _w = stage.getWidth();
-                    double _h = stage.getHeight();
-                    double _x = stage.getX();
-                    double _y = stage.getY();
-                    stage.setScene(new Scene(root));
-                    stage.setWidth(_w);
-                    stage.setHeight(_h);
-                    stage.setX(_x);
-                    stage.setY(_y);
-                    javafx.scene.control.Alert alert = new javafx.scene.control.Alert(
-                            javafx.scene.control.Alert.AlertType.WARNING);
-                    alert.setTitle("⚠️ Tài khoản bị khóa");
-                    alert.setHeaderText(null);
-                    alert.setContentText("🚫 Tài khoản của bạn đã bị Admin khóa.\n"
-                            + "Bạn đã được đăng xuất tự động.");
-                    alert.show();
-                } catch (IOException ex) { ex.printStackTrace(); }
             }
         }
     }
@@ -819,13 +795,13 @@ public class SellerDashboardController {
 
     @FXML public void onViewAllAuctionsClick(ActionEvent event) {
         try {
-            NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
             Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/AuctionList.fxml"));
             Stage stage = (Stage) ((Node) event.getSource()).getScene().getWindow();
             double _w2 = stage.getWidth();
             double _h2 = stage.getHeight();
             double _x2 = stage.getX();
             double _y2 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w2);
             stage.setHeight(_h2);
@@ -842,6 +818,7 @@ public class SellerDashboardController {
             double _h3 = stage.getHeight();
             double _x3 = stage.getX();
             double _y3 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w3);
             stage.setHeight(_h3);
@@ -859,6 +836,7 @@ public class SellerDashboardController {
             double _h3 = stage.getHeight();
             double _x3 = stage.getX();
             double _y3 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w3);
             stage.setHeight(_h3);
@@ -876,6 +854,7 @@ public class SellerDashboardController {
             double _h4 = stage.getHeight();
             double _x4 = stage.getX();
             double _y4 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w4);
             stage.setHeight(_h4);
@@ -895,6 +874,7 @@ public class SellerDashboardController {
             double _h5 = stage.getHeight();
             double _x5 = stage.getX();
             double _y5 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w5);
             stage.setHeight(_h5);
@@ -932,8 +912,13 @@ public class SellerDashboardController {
 
 
     // FIX: removeEventListener thay vì removeOnResponseReceived
-    @FXML public void onLogoutClick(ActionEvent event) {
+    private void cleanup() {
         NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
+    }
+
+    @FXML public void onLogoutClick(ActionEvent event) {
+        cleanup();
+        NetworkClient.getInstance().removeAllListeners();
         AppContext.logout();
         try {
             Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/Login.fxml"));
@@ -952,7 +937,6 @@ public class SellerDashboardController {
 
     private void openAuctionDetail(Auction auction) {
         try {
-            NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/com/auction/view/AuctionDetail.fxml"));
             Parent root = loader.load();
             AuctionDetailController ctrl = loader.getController();
@@ -962,6 +946,7 @@ public class SellerDashboardController {
             double _h7 = stage.getHeight();
             double _x7 = stage.getX();
             double _y7 = stage.getY();
+            cleanup();
             stage.setScene(new Scene(root));
             stage.setWidth(_w7);
             stage.setHeight(_h7);
