@@ -1,7 +1,9 @@
 package com.auction.dao;
 
 import java.io.*;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 /**
@@ -23,12 +25,36 @@ public class FileDataManager {
      * @return true nếu lưu thành công, false nếu thất bại
      */
     public static synchronized boolean saveToFile(Object data, String filePath) {
-        try (ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(filePath))) {
-            oos.writeObject(data);
+        Path tempFile = null;
+        try {
+            Path target = Path.of(filePath).toAbsolutePath();
+            if (target.getParent() != null) {
+                Files.createDirectories(target.getParent());
+            }
+            tempFile = Files.createTempFile(target.getParent(), target.getFileName().toString() + ".", ".tmp");
+            try (ObjectOutputStream oos = new ObjectOutputStream(Files.newOutputStream(tempFile))) {
+                oos.writeObject(data);
+                oos.flush();
+            }
+
+            try {
+                Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempFile, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            tempFile = null;
             return true;
         } catch (IOException e) {
             System.err.println("❌ Lỗi khi ghi file " + filePath + ": " + e.getMessage());
             return false;
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException e) {
+                    System.err.println("❌ Lỗi khi xóa file tạm " + tempFile + ": " + e.getMessage());
+                }
+            }
         }
     }
 
@@ -44,7 +70,7 @@ public class FileDataManager {
      * @param filePath Đường dẫn file cần đọc
      * @return Object chứa dữ liệu, hoặc null nếu lỗi/không tồn tại
      */
-    public static Object loadFromFile(String filePath) {
+    public static synchronized Object loadFromFile(String filePath) {
         File file = new File(filePath);
 
         if (!file.exists()) {
