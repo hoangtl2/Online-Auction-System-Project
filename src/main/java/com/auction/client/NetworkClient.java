@@ -15,28 +15,25 @@ import javafx.application.Platform;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/**
- * NetworkClient — Singleton TCP client với multi-listener EventBus.
- *
- * FIXES:
- * 1. Dùng ConcurrentHashMap thay vì single listener — nhiều màn hình đăng ký key riêng,
- *    không còn bị ghi đè lẫn nhau.
- * 2. Auto-reconnect: khi mất kết nối, thử lại tối đa MAX_RETRY lần với delay RETRY_DELAY_MS.
- * 3. Broadcast "CONNECTION_LOST" / "CONNECTION_RESTORED" / "CONNECTION_FAILED"
- *    để UI hiển thị thông báo cho người dùng (xử lý lỗi kết nối).
- */
+/** Singleton TCP client với nhiều listener và tự động kết nối lại. */
 public class NetworkClient {
 
     private static volatile NetworkClient instance;
 
-    private Socket socket;
-    private ObjectOutputStream out;
-    private ObjectInputStream in;
+    private final Object ioLock = new Object();
+    private volatile Socket socket;
+    private volatile ObjectOutputStream out;
+    private volatile ObjectInputStream in;
+    private final ExecutorService sendExecutor = Executors.newSingleThreadExecutor(
+            task -> daemonThread("auction-send", task));
 
     // Dùng Map thay vì 1 listener — mỗi màn hình giữ key riêng
     private final Map<String, Consumer<Response>> listeners = new ConcurrentHashMap<>();
@@ -44,26 +41,45 @@ public class NetworkClient {
     // Key mặc định cho backward compatibility
     private static final String DEFAULT_KEY = "default";
 
-    // ─── Auto-reconnect config ────────────────────────────────────────────────
-    /** Số lần tối đa thử kết nối lại khi mất mạng */
-    private static final int MAX_RETRY      = 3;
-    /** Thời gian chờ giữa mỗi lần thử (ms) */
-    private static final int RETRY_DELAY_MS = 2000;
+    private volatile int maxRetry = 3;
+    private volatile long retryDelayMs = 2000L;
+    private volatile Consumer<Runnable> uiDispatcher = Platform::runLater;
+    private volatile Runnable onSessionLost;
 
-    /** Lưu lại địa chỉ server để có thể reconnect */
-    private String  savedAddress;
-    private int     savedPort;
+    // ioLock guards connection transitions. Invalidate queued work on explicit changes.
+    private volatile long generation;
+    private String savedAddress;
+    private int savedPort;
+    private boolean isReconnecting;
 
-    /** Cờ ngăn nhiều luồng reconnect chạy song song */
-    private volatile boolean isReconnecting = false;
+    NetworkClient() {}
 
-    private Runnable onSessionLost;
+    private static Thread daemonThread(String name, Runnable task) {
+        Thread thread = new Thread(task, name);
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    void setUiDispatcher(Consumer<Runnable> dispatcher) {
+        uiDispatcher = dispatcher;
+    }
+
+    private void dispatchUi(Runnable task) {
+        long current = generation;
+        uiDispatcher.accept(() -> {
+            if (generation == current) task.run();
+        });
+    }
+
+    void setReconnectConfig(int maxRetry, long retryDelayMs) {
+        if (maxRetry < 0 || retryDelayMs < 0) throw new IllegalArgumentException();
+        this.maxRetry = maxRetry;
+        this.retryDelayMs = retryDelayMs;
+    }
 
     public void setOnSessionLost(Runnable callback) {
         onSessionLost = callback;
     }
-
-    private NetworkClient() {}
 
     public static NetworkClient getInstance() {
         if (instance == null) {
@@ -108,51 +124,120 @@ public class NetworkClient {
 
     // ─── Network API ─────────────────────────────────────────────────────────
 
-    /**
-     * Kết nối tới server. Lưu lại địa chỉ để auto-reconnect sau này.
-     */
-    public void connect(String serverAddress, int port) {
-        this.savedAddress = serverAddress;
-        this.savedPort    = port;
-        doConnect(serverAddress, port);
+    private long saveEndpoint(String serverAddress, int port) {
+        synchronized (ioLock) {
+            savedAddress = serverAddress;
+            savedPort = port;
+            // Prevent sends from starting a second attempt during the handshake.
+            isReconnecting = true;
+            return ++generation;
+        }
     }
 
-    /** Thực hiện kết nối thực sự — dùng cho cả lần đầu lẫn khi reconnect. */
-    private void doConnect(String serverAddress, int port) {
+    public void connect(String serverAddress, int port) {
+        long current = saveEndpoint(serverAddress, port);
+        if (!doConnect(serverAddress, port, current)) {
+            synchronized (ioLock) {
+                if (current == generation) isReconnecting = false;
+            }
+        }
+    }
+
+    public void connectAsync(String serverAddress, int port) {
+        long current = saveEndpoint(serverAddress, port);
+        daemonThread("auction-connect", () -> {
+            if (doConnect(serverAddress, port, current)) return;
+            synchronized (ioLock) {
+                if (current != generation) return;
+                isReconnecting = false;
+                attemptReconnect();
+            }
+        }).start();
+    }
+
+    private static void closeQuietly(Socket socket, ObjectOutputStream out, ObjectInputStream in) {
+        try { if (in != null) in.close(); } catch (IOException ignored) {}
+        try { if (out != null) out.close(); } catch (IOException ignored) {}
+        try { if (socket != null) socket.close(); } catch (IOException ignored) {}
+    }
+
+    private void closeConnectionQuietly() {
+        synchronized (ioLock) {
+            closeQuietly(socket, out, in);
+            in = null;
+            out = null;
+            socket = null;
+        }
+    }
+
+    private boolean doConnect(String serverAddress, int port, long expectedGeneration) {
+        synchronized (ioLock) {
+            if (expectedGeneration != generation) return false;
+            closeConnectionQuietly();
+        }
+
+        Socket s = new Socket();
+        ObjectOutputStream newOut = null;
+        ObjectInputStream newIn = null;
         try {
-            socket = new Socket(serverAddress, port);
-
-            // BẮT BUỘC khởi tạo ObjectOutputStream TRƯỚC để chống Deadlock
-            out = new ObjectOutputStream(socket.getOutputStream());
-            out.flush();
-            in = new ObjectInputStream(socket.getInputStream());
-            SerializationFilter.apply(in);
-
-            isReconnecting = false;
-            System.out.println("✅ Đã kết nối thành công tới Server!");
-            startListening();
-
+            s.connect(new InetSocketAddress(serverAddress, port), 5000);
+            // Bound the stream header handshake, then allow idle connections.
+            s.setSoTimeout(5000);
+            newOut = new ObjectOutputStream(s.getOutputStream());
+            newOut.flush();
+            newIn = new ObjectInputStream(s.getInputStream());
+            SerializationFilter.apply(newIn);
+            s.setSoTimeout(0);
         } catch (IOException e) {
-            System.err.println("❌ Lỗi kết nối tới Server: " + e.getMessage());
+            closeQuietly(s, newOut, newIn);
+            return false;
+        }
+
+        synchronized (ioLock) {
+            if (expectedGeneration != generation || savedAddress == null) {
+                closeQuietly(s, newOut, newIn);
+                return false;
+            }
+            this.socket = s;
+            this.out = newOut;
+            this.in = newIn;
+            this.isReconnecting = false;
+            startListening(s, newIn);
+            return true;
         }
     }
 
     public boolean isConnected() {
-        return socket != null && !socket.isClosed() && socket.isConnected();
+        synchronized (ioLock) {
+            return socket != null && !socket.isClosed() && socket.isConnected()
+                    && out != null && in != null;
+        }
     }
 
     public void sendRequest(Request request) {
-        if (socket != null && !socket.isClosed()) {
-            try {
-                out.reset(); // Chống gửi cached object cũ
-                out.writeObject(request);
-                out.flush();
-            } catch (IOException e) {
-                System.err.println("❌ Lỗi khi gửi dữ liệu: " + e.getMessage());
+        long current = generation;
+        sendExecutor.execute(() -> {
+            synchronized (ioLock) {
+                if (current != generation) return;
+                if (!isConnected()) {
+                    if (savedAddress != null && !isReconnecting) {
+                        attemptReconnect();
+                    } else {
+                        broadcastConnectionEvent(StatusType.ERROR, "CONNECTION_LOST",
+                                "Chưa kết nối tới server.");
+                    }
+                    return;
+                }
+                try {
+                    out.reset();
+                    out.writeObject(request);
+                    out.flush();
+                } catch (IOException e) {
+                    closeConnectionQuietly();
+                    if (savedAddress != null) attemptReconnect();
+                }
             }
-        } else {
-            System.err.println("⚠️ Chưa kết nối tới Server!");
-        }
+        });
     }
 
     // ─── Convenience Methods ─────────────────────────────────────────────────
@@ -199,115 +284,107 @@ public class NetworkClient {
         return new Response(response.getStatus(), response.getMessage(), data);
     }
 
-    private void startListening() {
-        Thread listenThread = new Thread(() -> {
-            while (socket != null && !socket.isClosed()) {
-                try {
-                    Response response = forDisplay((Response) in.readObject());
+    private void startListening(Socket activeSocket, ObjectInputStream activeIn) {
+        daemonThread("auction-listen", () -> {
+            try {
+                while (activeSocket == socket && !activeSocket.isClosed()) {
+                    Response response = forDisplay((Response) activeIn.readObject());
                     if (Response.LOGGED_OUT.equals(response.getMessage())) continue;
-
-                    // Dispatch đến TẤT CẢ listeners (không chỉ 1)
-                    Platform.runLater(() -> {
-                        if (!listeners.isEmpty()) {
-                            for (Consumer<Response> listener : listeners.values()) {
-                                try {
-                                    listener.accept(response);
-                                } catch (Exception ex) {
-                                    System.err.println("⚠️ Lỗi trong listener: " + ex.getMessage());
-                                }
-                            }
-                        }
-                    });
-
-                } catch (Exception e) {
-                    System.out.println("⚠️ Mất kết nối tới Server: " + e.getMessage());
-                    break;
+                    synchronized (ioLock) {
+                        if (socket != activeSocket) break;
+                        broadcast(response);
+                    }
+                }
+            } catch (Exception e) {
+                if (!activeSocket.isClosed()) {
+                    System.err.println("Mất kết nối tới Server: " + e.getMessage());
+                }
+            } finally {
+                synchronized (ioLock) {
+                    if (socket == activeSocket) {
+                        closeConnectionQuietly();
+                        if (savedAddress != null) attemptReconnect();
+                    }
                 }
             }
-
-            // Vòng lặp thoát ra → thử auto-reconnect
-            attemptReconnect();
-        });
-
-        listenThread.setDaemon(true);
-        listenThread.start();
+        }).start();
     }
 
-    /**
-     * Tự động thử kết nối lại tối đa MAX_RETRY lần khi mất mạng.
-     * Broadcast sự kiện kết nối để tất cả màn hình có thể phản ứng (hiện dialog, disable nút...).
-     */
     private void attemptReconnect() {
-        // Tránh nhiều luồng reconnect chạy cùng lúc; savedAddress=null khi chủ động disconnect
-        if (isReconnecting || savedAddress == null) return;
-        isReconnecting = true;
+        synchronized (ioLock) {
+            if (savedAddress == null || isReconnecting || isConnected()) return;
+            isReconnecting = true;
+            long current = generation;
+            Runnable callback = onSessionLost;
+            if (callback != null) dispatchUi(callback);
+            if (current != generation) return;
+            broadcastConnectionEvent(StatusType.ERROR, "CONNECTION_LOST",
+                    "⚠️ Mất kết nối tới server. Đang thử kết nối lại...");
+            daemonThread("auction-reconnect", () -> retryConnection(current)).start();
+        }
+    }
 
-        if (onSessionLost != null) Platform.runLater(onSessionLost);
-
-        // Thông báo UI mất kết nối ngay lập tức
-        broadcastConnectionEvent("CONNECTION_LOST",
-                "⚠️ Mất kết nối tới server. Đang thử kết nối lại...");
-
-        Thread retryThread = new Thread(() -> {
-            for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
-                System.out.printf("🔄 [RECONNECT] Lần thử %d/%d — chờ %dms...%n",
-                        attempt, MAX_RETRY, RETRY_DELAY_MS);
-                try {
-                    Thread.sleep(RETRY_DELAY_MS);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
+    private void retryConnection(long current) {
+        for (int attempt = 0; attempt < maxRetry; attempt++) {
+            try {
+                Thread.sleep(retryDelayMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                synchronized (ioLock) {
+                    if (current == generation) isReconnecting = false;
+                }
+                return;
+            }
+            String address;
+            int port;
+            synchronized (ioLock) {
+                if (current != generation || savedAddress == null || !isReconnecting) return;
+                address = savedAddress;
+                port = savedPort;
+            }
+            boolean connected = doConnect(address, port, current);
+            synchronized (ioLock) {
+                if (current != generation || savedAddress == null) return;
+                if (connected) {
+                    if (!isConnected()) return;
+                    broadcastConnectionEvent(StatusType.SUCCESS, "CONNECTION_RESTORED",
+                            "✅ Đã kết nối lại với server thành công!");
                     return;
                 }
-
-                try {
-                    doConnect(savedAddress, savedPort);
-                    if (isConnected()) {
-                        broadcastConnectionEvent("CONNECTION_RESTORED",
-                                "✅ Đã kết nối lại với server thành công!");
-                        System.out.println("✅ [RECONNECT] Kết nối lại thành công!");
-                        return;
-                    }
-                } catch (Exception e) {
-                    System.err.println("❌ [RECONNECT] Lần " + attempt + " thất bại: " + e.getMessage());
-                }
             }
-
-            // Hết số lần thử → báo thất bại
+        }
+        synchronized (ioLock) {
+            if (current != generation || savedAddress == null || !isReconnecting) return;
             isReconnecting = false;
-            broadcastConnectionEvent("CONNECTION_FAILED",
-                    "❌ Không thể kết nối lại sau " + MAX_RETRY
+            broadcastConnectionEvent(StatusType.ERROR, "CONNECTION_FAILED",
+                    "❌ Không thể kết nối lại sau " + maxRetry
                             + " lần thử. Vui lòng khởi động lại ứng dụng.");
-            System.err.println("❌ [RECONNECT] Đã thử " + MAX_RETRY + " lần, không thành công.");
-        });
-
-        retryThread.setDaemon(true);
-        retryThread.start();
+        }
     }
 
-    /** Gửi sự kiện kết nối đến tất cả listener để UI hiển thị thông báo. */
-    private void broadcastConnectionEvent(String eventType, String message) {
-        Response event = new Response(StatusType.ERROR, eventType, message);
-        Platform.runLater(() -> {
+    private void broadcastConnectionEvent(StatusType status, String eventType, String message) {
+        broadcast(new Response(status, eventType, message));
+    }
+
+    private void broadcast(Response response) {
+        dispatchUi(() -> {
             for (Consumer<Response> listener : listeners.values()) {
                 try {
-                    listener.accept(event);
+                    listener.accept(response);
                 } catch (Exception ex) {
-                    // Bỏ qua lỗi trong listener khi broadcast connection event
+                    System.err.println("⚠️ Lỗi trong listener: " + ex.getMessage());
                 }
             }
         });
     }
 
     public void disconnect() {
-        try {
-            savedAddress = null; // Ngăn auto-reconnect khi chủ động disconnect
+        synchronized (ioLock) {
+            savedAddress = null;
+            isReconnecting = false;
+            generation++;
             listeners.clear();
-            if (in     != null) in.close();
-            if (out    != null) out.close();
-            if (socket != null) socket.close();
-            System.out.println("Đã đóng kết nối.");
-        } catch (IOException e) {
-            e.printStackTrace();
+            closeConnectionQuietly();
         }
     }
 }
