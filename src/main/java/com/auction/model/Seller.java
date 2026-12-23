@@ -2,8 +2,11 @@ package com.auction.model;
 
 import com.auction.exception.AuctionException;
 import com.auction.exception.InvalidAuctionException;
+import com.auction.exception.InsufficientBalanceException;
 
 import java.io.Serializable;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -69,23 +72,70 @@ public class Seller extends User implements Serializable {
         this.rating = rating;
     }
 
-    public double getBalance() {
+    public synchronized double getBalance() {
         return balance;
     }
 
-    public void setBalance(double balance) {
+    public synchronized void setBalance(double balance) {
         this.balance = balance;
+    }
+
+    public synchronized WalletTransaction deposit(double amount) {
+        String invalidAmount = "Số tiền nạp phải là số hữu hạn lớn hơn 0!";
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        double normalized = BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(normalized) || normalized <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+
+        double sum = this.balance + normalized;
+        if (!Double.isFinite(sum)) {
+            throw new IllegalArgumentException("Số tiền nạp vượt quá giới hạn cho phép!");
+        }
+        double newBalance = BigDecimal.valueOf(this.balance).add(BigDecimal.valueOf(normalized))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(newBalance)) {
+            throw new IllegalArgumentException("Số tiền nạp vượt quá giới hạn cho phép!");
+        }
+
+        this.balance = newBalance;
+        WalletTransaction wt = new WalletTransaction(WalletTransaction.Type.DEPOSIT, normalized, newBalance);
+        addWalletTransaction(wt);
+        return wt;
+    }
+
+    public synchronized WalletTransaction withdraw(double amount) throws InsufficientBalanceException {
+        String invalidAmount = "Số tiền rút phải là số hữu hạn lớn hơn 0!";
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        double normalized = BigDecimal.valueOf(amount).setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!Double.isFinite(normalized) || normalized <= 0) {
+            throw new IllegalArgumentException(invalidAmount);
+        }
+        if (this.balance < normalized) {
+            throw new InsufficientBalanceException("Số dư không đủ để rút tiền!", this.balance, normalized);
+        }
+
+        double newBalance = BigDecimal.valueOf(this.balance).subtract(BigDecimal.valueOf(normalized))
+                .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        this.balance = newBalance;
+        WalletTransaction wt = new WalletTransaction(WalletTransaction.Type.WITHDRAW, normalized, newBalance);
+        addWalletTransaction(wt);
+        return wt;
     }
 
     public List<Item> getInventory() {
         return inventory;
     }
 
-    public List<WalletTransaction> getWalletHistory() {
+    public synchronized List<WalletTransaction> getWalletHistory() {
         if (walletHistory == null) walletHistory = new CopyOnWriteArrayList<>();
         return walletHistory;
     }
-    public void addWalletTransaction(WalletTransaction wt) {
+    public synchronized void addWalletTransaction(WalletTransaction wt) {
         if (walletHistory == null) walletHistory = new CopyOnWriteArrayList<>();
         walletHistory.add(0, wt);
     }
