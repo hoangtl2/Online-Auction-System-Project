@@ -1,5 +1,7 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
+
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.notification.ConfirmDialog;
@@ -396,16 +398,12 @@ public class AuctionDetailController {
     private void loadProductImage() {
         if (imgProduct == null) return;
         String imgPath = currentAuction.getItem().getImagePath();
-        if (imgPath != null && !imgPath.isEmpty()) {
-            try {
-                Image img = new Image("file:" + imgPath, 700, 420, true, true);
-                imgProduct.setImage(img);
-                imgProduct.setVisible(true);
-                if (lblCategoryIcon  != null) lblCategoryIcon.setVisible(false);
-                if (lblCategoryLabel != null) lblCategoryLabel.setVisible(false);
-            } catch (Exception ignored) {
-                showCategoryPlaceholder();
-            }
+        Image img = UIUtils.loadLocalImage(imgPath, 700, 420);
+        if (img != null) {
+            imgProduct.setImage(img);
+            imgProduct.setVisible(true);
+            if (lblCategoryIcon  != null) lblCategoryIcon.setVisible(false);
+            if (lblCategoryLabel != null) lblCategoryLabel.setVisible(false);
         } else {
             showCategoryPlaceholder();
         }

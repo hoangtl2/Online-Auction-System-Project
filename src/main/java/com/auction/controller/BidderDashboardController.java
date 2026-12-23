@@ -1,5 +1,7 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
+
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.protocol.ActionType;
@@ -362,17 +364,13 @@ public class BidderDashboardController {
         imgBox.setPrefHeight(isBig ? 330 : 155);
 
         String imgPath = auction.getItem().getImagePath();
-        if (imgPath != null && !imgPath.isEmpty()) {
-            try {
-                Image img = new Image("file:" + imgPath, 600, 330, true, true);
-                ImageView iv = new ImageView(img);
-                iv.setFitWidth(isBig ? 600 : 340);
-                iv.setFitHeight(isBig ? 330 : 155);
-                iv.setPreserveRatio(false);
-                imgBox.getChildren().add(iv);
-            } catch (Exception ignored) {
-                addPlaceholderLabel(imgBox, auction, isBig);
-            }
+        Image img = UIUtils.loadLocalImage(imgPath, 600, 330);
+        if (img != null) {
+            ImageView iv = new ImageView(img);
+            iv.setFitWidth(isBig ? 600 : 340);
+            iv.setFitHeight(isBig ? 330 : 155);
+            iv.setPreserveRatio(false);
+            imgBox.getChildren().add(iv);
         } else {
             addPlaceholderLabel(imgBox, auction, isBig);
         }

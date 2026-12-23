@@ -21,7 +21,7 @@ public class PriceChartHelper {
         lineChart.setAnimated(false); // TẮT ANIMATION 
 
         XYChart.Series<String, Number> series = new XYChart.Series<>();
-        series.setName("Mức giá trúng thầu ($)");
+        series.setName("Mức giá đấu thầu (VNĐ)");
 
         //   THÊM ÁO GIÁP CHỐNG CRASH NULL POINTER THEO LỜI SẾP
         if (bidHistory == null || bidHistory.isEmpty()) {

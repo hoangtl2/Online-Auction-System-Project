@@ -64,7 +64,7 @@
                             <Label styleClass="label-caption" text="AUCTION LIMIT" />
                             <HBox alignment="BASELINE_LEFT" spacing="6">
                                 <Label fx:id="lblAuctionLimit" style="-fx-text-fill: white; -fx-font-size: 26px; -fx-font-weight: bold;" text="—" />
-                                <Label styleClass="label-caption" style="-fx-font-size: 13px; -fx-padding: 0 0 3 0;" text="USD" />
+                                <Label styleClass="label-caption" style="-fx-font-size: 13px; -fx-padding: 0 0 3 0;" text="VNĐ" />
                             </HBox>
                         </VBox>
                     </VBox>

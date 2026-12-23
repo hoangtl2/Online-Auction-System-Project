@@ -19,7 +19,7 @@ public class UserManager {
 
     private UserManager() {
         // Tài khoản mặc định để test
-        users.put("bidder", new Bidder("bidder", "123456", "bidder@gmail.com", 50000.0));
+        users.put("bidder", new Bidder("bidder", "123456", "bidder@gmail.com", 50_000_000.0));
         users.put("seller", new Seller("seller", "123456", "seller@gmail.com"));
     }
 
