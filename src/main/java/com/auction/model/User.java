@@ -1,6 +1,9 @@
 package com.auction.model;
 
+import org.mindrot.jbcrypt.BCrypt;
+
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
@@ -11,7 +14,7 @@ public abstract class User extends Entity implements Serializable {
 
     // Fields
     private String userName, email;
-    private String passWord;  // Lưu dưới dạng hash SHA-256 (đã sửa level 1)
+    private String passWord;
     private volatile boolean isBanned;
     private transient volatile long sessionVersion;
 
@@ -19,15 +22,26 @@ public abstract class User extends Entity implements Serializable {
     public User(String userName, String passWord, String email){
         super();    // Tự gọi để sinh ra id
         this.userName = userName;
-        this.passWord = hashPassword(passWord);  // đã sửa level 1: hash password thay vì lưu plaintext
+        if (passWord == null || passWord.isEmpty()) {
+            this.passWord = null;
+        } else {
+            this.passWord = hashPassword(passWord);
+        }
         this.email = email;
     }
 
-    // đã sửa level 1: Thêm hàm hash password bằng SHA-256
     private static String hashPassword(String plainPassword) {
+        if (plainPassword == null || plainPassword.isEmpty()) {
+            throw new IllegalArgumentException("Mật khẩu không được để trống!");
+        }
+        return BCrypt.hashpw(plainPassword, BCrypt.gensalt(10));
+    }
+
+    // Chỉ dùng để xác minh mật khẩu từ các tệp .dat cũ.
+    private static String legacySha256(String plainPassword) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hashedBytes = md.digest(plainPassword.getBytes());
+            byte[] hashedBytes = md.digest(plainPassword.getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hashedBytes);
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException("SHA-256 algorithm not available", e);
@@ -39,18 +53,42 @@ public abstract class User extends Entity implements Serializable {
         return hashPassword(plainPassword);
     }
 
+    public synchronized boolean verifyPassword(String plainPassword) {
+        if (plainPassword == null || plainPassword.isEmpty()
+                || this.passWord == null || this.passWord.isEmpty()) {
+            return false;
+        }
+        if (this.passWord.startsWith("$2a$") || this.passWord.startsWith("$2b$")
+                || this.passWord.startsWith("$2y$")) {
+            try {
+                return BCrypt.checkpw(plainPassword, this.passWord);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+        }
+        if (!MessageDigest.isEqual(this.passWord.getBytes(StandardCharsets.UTF_8),
+                legacySha256(plainPassword).getBytes(StandardCharsets.UTF_8))) {
+            return false;
+        }
+        this.passWord = hashPassword(plainPassword);
+        return true;
+    }
 
-    // đã sửa level 1: Hàm verify password so sánh hash thay vì plaintext
-    // đã sửa level 2: Ném AuthenticationException khi login thất bại
-    public boolean login(String pass) throws com.auction.exception.AuthenticationException {
+    public synchronized boolean login(String pass) throws com.auction.exception.AuthenticationException {
         if (this.isBanned) {
             throw new com.auction.exception.AuthenticationException("Tài khoản '" + this.userName + "' đã bị khóa!");
         }
-        if (!this.passWord.equals(hashPassword(pass))) {
+        if (!verifyPassword(pass)) {
             throw new com.auction.exception.AuthenticationException("Sai mật khẩu cho tài khoản '" + this.userName + "'!");
         }
         return true;
     }
+
+    public synchronized void changePassword(String newPlainPassword) {
+        this.passWord = hashPassword(newPlainPassword);
+        this.sessionVersion++;
+    }
+
     // Hàm đăng xuất
     public void logout(){
         //Tạm thời in ra thông báo
