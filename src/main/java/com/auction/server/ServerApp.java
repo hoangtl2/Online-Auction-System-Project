@@ -44,7 +44,7 @@ public class ServerApp {
     private static final Map<String, List<ClientHandler>> auctionViewers = new ConcurrentHashMap<>();
 
     private static final AuctionDAOImpl auctionDAO = new AuctionDAOImpl();
-    private static final UserDAOImpl userDAO = new UserDAOImpl();
+    private static volatile UserDAOImpl userDAO = new UserDAOImpl();
 
     private static final ExecutorService threadPool = Executors.newCachedThreadPool();
 
@@ -70,6 +70,8 @@ public class ServerApp {
                 scheduleAutoClose(a);
             } else if (a.getStatus() == AuctionStatus.APPROVED) {
                 scheduleApprovedToLive(a);
+            } else if (a.getStatus() == AuctionStatus.FINISHED && a.getHighestBidder() != null) {
+                finishAuction(a);
             }
         }
 
@@ -163,7 +165,7 @@ public class ServerApp {
                 System.out.println("👋 Có khách mới kết nối: " + clientSocket.getInetAddress());
 
                 ClientHandler handler = new ClientHandler(clientSocket);
-                clients.add(handler);
+                addClient(handler);
                 threadPool.execute(handler);
             }
 
@@ -178,24 +180,19 @@ public class ServerApp {
      * Đảm bảo khi anti-sniping/autobid kéo dài endTime, task cũ bị hủy,
      * task mới sẽ fire đúng theo endTime mới.
      */
-    public static void scheduleAutoClose(Auction auction) {
-        if (auction.getEndTime() == null) return;
+    public static synchronized void scheduleAutoClose(Auction auction) {
+        if (auction == null || auction.getEndTime() == null) return;
 
-        long secondsUntilEnd = java.time.temporal.ChronoUnit.SECONDS.between(
-                LocalDateTime.now(), auction.getEndTime());
-
-        if (secondsUntilEnd <= 0) {
-            // Đã hết giờ rồi — kết thúc ngay
-            finishAuction(auction);
-            return;
+        long millisUntilEnd = java.time.Duration.between(LocalDateTime.now(), auction.getEndTime()).toMillis();
+        // Tránh gọi đệ quy finishAuction khi còn dưới 1 ms.
+        if (millisUntilEnd == 0 && LocalDateTime.now().isBefore(auction.getEndTime())) {
+            millisUntilEnd = 1;
         }
 
-        // FIX: Cancel task cũ nếu có (tránh double-finish khi reschedule)
-        ScheduledFuture<?> oldTask = autoCloseTasks.get(auction.getAuctionId());
-        if (oldTask != null && !oldTask.isDone()) {
-            oldTask.cancel(false);
-            System.out.println("🔁 [AUTO-CLOSE] Hủy lịch cũ cho \"" + auction.getItem().getNameItem()
-                + "\" — reschedule theo endTime mới.");
+        cancelAutoClose(auction.getAuctionId());
+        if (millisUntilEnd <= 0) {
+            finishAuction(auction);
+            return;
         }
 
         ScheduledFuture<?> newTask = scheduler.schedule(() -> {
@@ -204,13 +201,13 @@ public class ServerApp {
             } catch (Exception e) {
                 System.err.println("❌ Lỗi auto-close: " + e.getMessage());
             }
-        }, secondsUntilEnd, TimeUnit.SECONDS);
+        }, millisUntilEnd, TimeUnit.MILLISECONDS);
 
         // Lưu task mới vào map
         autoCloseTasks.put(auction.getAuctionId(), newTask);
 
         System.out.println("⏰ [AUTO-CLOSE] Phiên \"" + auction.getItem().getNameItem() +
-            "\" sẽ kết thúc sau " + secondsUntilEnd + " giây.");
+            "\" sẽ kết thúc sau " + millisUntilEnd + " ms.");
     }
 
     /**
@@ -250,44 +247,48 @@ public class ServerApp {
             "\" sẽ bắt đầu sau " + secondsUntilStart + " giây.");
     }
 
-    /**
-     * FIX: Kết thúc phiên đấu giá, settle tiền, broadcast AUCTION_ENDED.
-     * Trước đây settleAuction() tồn tại nhưng KHÔNG BAO GIỜ được gọi.
-     */
-    private static synchronized void finishAuction(Auction auction) {
-        // Kiểm tra tránh double-finish
-        if (auction.getStatus() == AuctionStatus.FINISHED ||
-            auction.getStatus() == AuctionStatus.PAID ||
-            auction.getStatus() == AuctionStatus.CANCELED) {
-            return;
-        }
+    static synchronized void cancelAutoClose(String auctionId) {
+        if (auctionId == null) return;
+        ScheduledFuture<?> task = autoCloseTasks.remove(auctionId);
+        if (task != null) task.cancel(false);
+    }
 
-        auction.setStatus(AuctionStatus.FINISHED);
-        System.out.println("⏰ [AUTO-CLOSE] Phiên \"" + auction.getItem().getNameItem() + "\" kết thúc!");
+    static synchronized void finishAuction(Auction auction) {
+        if (auction == null) return;
 
-        // FIX BUG E (CRITICAL): Sync Seller object từ UserManager trước khi settle.
-        // Sau khi deserialize Auction từ file, auction.getSeller() là bản COPY riêng biệt,
-        // không phải tham chiếu đến object trong UserManager.
-        // Nếu không sync, settleAuction() sẽ cộng tiền vào bản copy → userDAO.saveDataToFile()
-        // sẽ lưu balance cũ từ UserManager, không phải balance mới.
-        Seller auctionSeller = auction.getSeller();
-        if (auctionSeller != null) {
-            User managedSellerUser = UserManager.getInstance().getUser(auctionSeller.getUserName());
-            if (managedSellerUser instanceof Seller managedSeller
-                    && managedSeller != auctionSeller) {
-                // Hai object khác nhau (desync) — đồng bộ balance hiện tại từ UserManager
-                // vào Auction's seller để settleAuction() cộng đúng vào object được quản lý
-                auction.setSeller(managedSeller);
-                System.out.println("🔄 [SYNC] Đã đồng bộ Seller object '" + managedSeller.getUserName()
-                    + "' từ UserManager vào Auction (tránh desync sau restart).");
+        synchronized (auction) {
+            AuctionStatus status = auction.getStatus();
+            if (status == AuctionStatus.PAID || status == AuctionStatus.CANCELED
+                    || status == AuctionStatus.REJECTED || status == AuctionStatus.PENDING_APPROVAL) {
+                autoCloseTasks.remove(auction.getAuctionId());
+                return;
             }
+            if (status == AuctionStatus.FINISHED && auction.getHighestBidder() == null) {
+                autoCloseTasks.remove(auction.getAuctionId());
+                return;
+            }
+
+            if (status != AuctionStatus.FINISHED) {
+                if (auction.getEndTime() != null && LocalDateTime.now().isBefore(auction.getEndTime())) {
+                    scheduleAutoClose(auction);
+                    return;
+                }
+                auction.setStatus(AuctionStatus.FINISHED);
+            }
+
+            // Sau khi đọc file, seller trong auction có thể là bản sao của seller trong UserManager.
+            Seller auctionSeller = auction.getSeller();
+            if (auctionSeller != null) {
+                User managedSellerUser = UserManager.getInstance().getUser(auctionSeller.getUserName());
+                if (managedSellerUser instanceof Seller managedSeller && managedSeller != auctionSeller) {
+                    auction.setSeller(managedSeller);
+                }
+            }
+            auction.settleAuction();
         }
 
-        // Settle tiền — chuyển từ bidder sang seller
-        auction.settleAuction();
-
+        autoCloseTasks.remove(auction.getAuctionId());
         AuctionManager.getInstance().updateAuction(auction);
-        auctionDAO.saveDataToFile();
         userDAO.saveDataToFile();
 
         // Broadcast với toàn bộ list
@@ -384,6 +385,14 @@ public class ServerApp {
         if (auctionViewers.containsKey(auctionId)) {
             auctionViewers.get(auctionId).remove(client);
         }
+    }
+
+    static void setUserDAO(UserDAOImpl dao) {
+        userDAO = dao == null ? new UserDAOImpl() : dao;
+    }
+
+    static void addClient(ClientHandler clientHandler) {
+        if (clientHandler != null) clients.add(clientHandler);
     }
 
     public static void removeClient(ClientHandler clientHandler) {

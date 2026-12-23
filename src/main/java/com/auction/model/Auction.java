@@ -97,7 +97,7 @@ public class Auction extends Entity implements Serializable {
         // 1. Kiểm tra tính hợp lệ của lượt đặt giá
         validateBid(transaction);
 
-        // 2. Kích hoạt anti-sniping (Gia hạn thời gian & đặt lại lịch auto-close nếu ở phút chót)
+        // 2. Gia hạn phiên nếu có lượt đặt giá phút chót
         applyAntiSniping();
 
         // 3. Hoàn tiền tạm giữ cho người dẫn đầu cũ (Khóa đồng bộ trên đối tượng Bidder)
@@ -137,7 +137,6 @@ public class Auction extends Entity implements Serializable {
 
     private void validateBid(BidTransaction transaction) throws AuctionException {
         if (LocalDateTime.now().isAfter(this.endTime)) {
-            this.status = AuctionStatus.FINISHED;
             throw new AuctionFinishedException("Phiên đấu giá đã kết thúc vào lúc " + this.endTime);
         }
 
@@ -180,10 +179,8 @@ public class Auction extends Entity implements Serializable {
 
         if (now.isAfter(thresholdTime) && now.isBefore(this.endTime)) {
             this.endTime = this.endTime.plusSeconds(EXTENSION_SECONDS);
-            // Quan trọng: Đặt lại lịch đóng phiên theo thời gian mới
-            if (this.status == AuctionStatus.RUNNING) {
-                scheduleAutoClose();
-            }
+            // ServerApp sẽ lên lịch đóng phiên mới và thanh toán cho người bán.
+            cancelAutoCloseTask();
             notifyObservers("🛡️ Có người đặt giá phút chót! Phiên đấu giá gia hạn thêm " + EXTENSION_SECONDS
                     + " giây. Kết thúc lúc: " + this.endTime);
         }
