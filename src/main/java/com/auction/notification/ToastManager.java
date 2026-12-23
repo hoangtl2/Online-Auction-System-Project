@@ -48,6 +48,7 @@ public class ToastManager {
         if (window == null || message == null || message.isBlank()) return;
 
         Platform.runLater(() -> {
+            if (!window.isShowing()) return;
             Popup popup = new Popup();
             popup.setAutoFix(false);
 
@@ -58,9 +59,6 @@ public class ToastManager {
             toastLabel.setOpacity(0);
             toastLabel.setWrapText(false);
             toastLabel.setMaxWidth(440);
-
-            // Click to dismiss
-            toastLabel.setOnMouseClicked(e -> dismissToast(popup, toastLabel));
 
             // Hover: brighten slightly
             toastLabel.setOnMouseEntered(e ->
@@ -75,11 +73,15 @@ public class ToastManager {
 
             // Đợi JavaFX layout xong để có width/height đúng
             Platform.runLater(() -> {
+                if (!window.isShowing() || !popup.isShowing()) {
+                    popup.hide();
+                    return;
+                }
                 double toastH = Math.max(toastLabel.getHeight(), 46);
                 double toastW = toastLabel.getWidth();
                 if (toastW < 10) toastW = 300; // fallback
 
-                double yOffset = computeYOffset();
+                double yOffset = computeYOffset(window);
 
                 double x = window.getX() + window.getWidth()  - toastW - MARGIN_RIGHT;
                 double y = window.getY() + window.getHeight() - toastH - MARGIN_BOTTOM - yOffset;
@@ -91,14 +93,21 @@ public class ToastManager {
 
                 // ─── Animation ───────────────────────────────────────────────
                 Timeline fadeIn = buildFadeIn(toastLabel);
-                Timeline fadeOut = buildFadeOut(toastLabel, () -> {
-                    popup.hide();
-                    active.remove(entry);
+                Timeline fadeOut = buildFadeOut(toastLabel, popup::hide);
+                PauseTransition pause = new PauseTransition();
+
+                // Click, timeout and owner closure share the same cleanup.
+                popup.setOnHidden(e -> {
+                    if (!active.remove(entry)) return;
+                    fadeIn.stop();
+                    pause.stop();
+                    fadeOut.stop();
                     repositionAll(window);
                 });
+                toastLabel.setOnMouseClicked(e -> popup.hide());
 
                 if (durationSeconds > 0) {
-                    PauseTransition pause = new PauseTransition(Duration.seconds(durationSeconds));
+                    pause.setDuration(Duration.seconds(durationSeconds));
                     pause.setOnFinished(e -> fadeOut.play());
                     fadeIn.setOnFinished(e -> pause.play());
                 }
@@ -140,26 +149,25 @@ public class ToastManager {
     }
 
     /** Tổng chiều cao của các toast đang active + gap. */
-    private double computeYOffset() {
+    private double computeYOffset(Window window) {
         return active.stream()
+                     .filter(e -> e.popup().getOwnerWindow() == window)
                      .mapToDouble(e -> e.height() + STACK_GAP)
                      .sum();
     }
 
     /** Reposition tất cả toast còn lại về đúng vị trí stack. */
     private void repositionAll(Window window) {
+        if (!window.isShowing()) return;
         double yOffset = 0;
         for (int i = active.size() - 1; i >= 0; i--) {
             ToastEntry e = active.get(i);
+            if (e.popup().getOwnerWindow() != window) continue;
             double y = window.getY() + window.getHeight()
                      - e.height() - MARGIN_BOTTOM - yOffset;
             e.popup().setY(y);
             yOffset += e.height() + STACK_GAP;
         }
-    }
-
-    private void dismissToast(Popup popup, Label label) {
-        buildFadeOut(label, popup::hide).play();
     }
 
     private Timeline buildFadeIn(Label label) {

@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.utils.AppContext;
 import com.auction.utils.CurrencyFormatter;
@@ -317,6 +318,7 @@ public class UserProfileController {
 
     @FXML
     public void onLogoutClick(ActionEvent event) {
+        NetworkClient.getInstance().removeAllListeners();
         AppContext.logout();
         try {
             Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/Login.fxml"));
