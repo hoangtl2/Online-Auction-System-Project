@@ -2,7 +2,9 @@ package com.auction.model;
 
 import com.auction.exception.AuctionClosedException;
 import com.auction.exception.AuctionException;
+import com.auction.exception.AuctionFinishedException;
 import com.auction.exception.InvalidBidException;
+import com.auction.strategy.AutoBidStrategy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,23 @@ public class AuctionTest {
     }
 
     // ================= CÁC BÀI TEST =================
+
+    @Test
+    void lateManualBidLeavesAuctionRunningForSettlement() {
+        auction.setEndTime(LocalDateTime.now().minusMinutes(1));
+        BidTransaction bid = new BidTransaction(auction, bidder1, 150);
+
+        assertThrows(AuctionFinishedException.class, () -> auction.processBid(bid));
+        assertEquals(AuctionStatus.RUNNING, auction.getStatus());
+    }
+
+    @Test
+    void lateAutoBidLeavesAuctionRunningForSettlement() {
+        auction.setEndTime(LocalDateTime.now().minusMinutes(1));
+
+        assertThrows(AuctionFinishedException.class, () -> AutoBidStrategy.getInstance().execute(auction, null));
+        assertEquals(AuctionStatus.RUNNING, auction.getStatus());
+    }
 
     // TEST 1: ĐẶT GIÁ HỢP LỆ (Valid Bid)
     @Test
