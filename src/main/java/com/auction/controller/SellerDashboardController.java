@@ -31,7 +31,9 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -83,6 +85,9 @@ public class SellerDashboardController {
     @FXML private Label lblTotalEarned;
 
     private Seller currentUser;
+    private String pendingPublishName;
+    private final Map<String, AuctionStatus> knownMyAuctionStatuses = new HashMap<>();
+    private boolean hasInitialAuctionLoad = false;
     private String selectedImagePath = null;
     private List<Auction> allAuctions = new ArrayList<>();
 
@@ -129,7 +134,12 @@ public class SellerDashboardController {
         if (UIUtils.handleConnectionEvent(response, rootPane,
                 () -> NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null)))) return;
 
-        if (response.getStatus() != StatusType.SUCCESS) return;
+        if (response.getStatus() != StatusType.SUCCESS) {
+            pendingPublishName = null;
+            showAlert("❌ Lỗi", response.getMessage() != null && !response.getMessage().isBlank()
+                    ? response.getMessage() : "Thao tác thất bại.");
+            return;
+        }
 
         Object data = response.getData();
         String msg  = response.getMessage();
@@ -137,35 +147,17 @@ public class SellerDashboardController {
         // FIX: Nhận bất kỳ response nào có data là List<Auction> → cập nhật ngay
         if (data instanceof List<?> dataList && (dataList.isEmpty() || dataList.get(0) instanceof Auction)) {
             allAuctions = (List<Auction>) dataList;
+            updateMyAuctionStatuses(allAuctions);
             renderInventory();
             renderLiveAuctions();
         }
 
-        // Admin duyệt sản phẩm — thông báo nếu là sản phẩm của seller này
-        if ("AUCTION_APPROVED".equals(msg) || msg != null && msg.startsWith("DUYỆT_OK|")) {
-            if (data instanceof List<?> lst && !lst.isEmpty() && lst.get(0) instanceof Auction) {
-                // Tìm auction vừa được duyệt trong list
-                ((List<Auction>) data).stream()
-                        .filter(a -> a.getSeller().getUserName().equals(currentUser.getUserName()))
-                        .filter(a -> a.getStatus() == AuctionStatus.RUNNING || a.getStatus() == AuctionStatus.APPROVED)
-                        .findFirst()
-                        .ifPresent(approved -> showAlert("✅ Sản phẩm được duyệt!",
-                                "Sản phẩm \"" + approved.getItem().getNameItem() +
-                                        "\" đã được Admin phê duyệt!"));
-            }
-        }
-
-        // Admin từ chối — thông báo seller
-        if ("AUCTION_REJECTED".equals(msg) || msg != null && msg.startsWith("TỪ_CHỐI_OK|")) {
-            if (data instanceof List<?> lst && !lst.isEmpty() && lst.get(0) instanceof Auction) {
-                ((List<Auction>) data).stream()
-                        .filter(a -> a.getSeller().getUserName().equals(currentUser.getUserName()))
-                        .filter(a -> a.getStatus() == AuctionStatus.REJECTED)
-                        .findFirst()
-                        .ifPresent(rejected -> showAlert("❌ Sản phẩm bị từ chối",
-                                "Sản phẩm \"" + rejected.getItem().getNameItem() +
-                                        "\" đã bị Admin từ chối. Vui lòng kiểm tra lại thông tin."));
-            }
+        if ("AUCTION_CREATED".equals(msg) && pendingPublishName != null) {
+            String createdName = pendingPublishName;
+            pendingPublishName = null;
+            onClearFormClick(null);
+            showAlert("✅ Đăng sản phẩm thành công!",
+                    "Sản phẩm \"" + createdName + "\" đã được gửi chờ Admin phê duyệt.");
         }
 
         // FIX BUG #2: Cập nhật số dư Seller sau khi phiên đấu giá kết thúc và settlement
@@ -183,28 +175,6 @@ public class SellerDashboardController {
         else if (data instanceof Double balance && (msg == null || !msg.contains("|"))) {
             currentUser.setBalance(balance);
             updateBalance();
-        }
-
-        // Thông báo cho Seller khi phiên của họ bị hủy giữa chừng
-        if ("AUCTION_CANCELED".equals(msg)) {
-            if (data instanceof List<?> lst && !lst.isEmpty() && lst.get(0) instanceof Auction) {
-                @SuppressWarnings("unchecked")
-                List<Auction> updatedList = (List<Auction>) data;
-                allAuctions = updatedList;
-                renderInventory();
-                renderLiveAuctions();
-                // Kiểm tra có phiên nào của seller bị hủy không
-                updatedList.stream()
-                        .filter(a -> a.getStatus() == AuctionStatus.CANCELED
-                                && a.getSeller().getUserName().equals(currentUser.getUserName()))
-                        .findFirst()
-                        .ifPresent(canceled -> showAlert("🚫 Phiên bị hủy",
-                                "Phiên đấu giá \"" + canceled.getItem().getNameItem()
-                                        + "\" đã bị Admin hủy.\n"
-                                        + "Sản phẩm của bạn hiện đã được trả về kho.\n"
-                                        + "Tiền của bidder đã được hoàn lại cho họ."));
-            }
-            return;
         }
 
         // Nếu nhận được response với message nhưng data không phải List → refresh thủ công
@@ -259,6 +229,33 @@ public class SellerDashboardController {
         }
     }
 
+
+    private void updateMyAuctionStatuses(List<Auction> auctions) {
+        Map<String, AuctionStatus> snapshot = new HashMap<>();
+        for (Auction a : auctions) {
+            if (a.getSeller() == null || !currentUser.getUserName().equals(a.getSeller().getUserName())) {
+                continue;
+            }
+            AuctionStatus previous = knownMyAuctionStatuses.get(a.getAuctionId());
+            AuctionStatus status = a.getStatus();
+            snapshot.put(a.getAuctionId(), status);
+            if (!hasInitialAuctionLoad || previous == null || previous == status) continue;
+
+            if (previous == AuctionStatus.PENDING_APPROVAL
+                    && (status == AuctionStatus.RUNNING || status == AuctionStatus.APPROVED)) {
+                showAlert("✅ Sản phẩm được duyệt!",
+                        "Sản phẩm \"" + a.getItem().getNameItem() + "\" đã được Admin phê duyệt!");
+            } else if (status == AuctionStatus.CANCELED) {
+                showAlert("🚫 Phiên bị hủy",
+                        "Phiên đấu giá \"" + a.getItem().getNameItem() + "\" đã bị Admin hủy.\n"
+                                + "Sản phẩm của bạn hiện đã được trả về kho.\n"
+                                + "Tiền của bidder đã được hoàn lại cho họ.");
+            }
+        }
+        knownMyAuctionStatuses.clear();
+        knownMyAuctionStatuses.putAll(snapshot);
+        hasInitialAuctionLoad = true;
+    }
 
     private void updateBalance() {
         if (lblHeaderBalance != null)
@@ -426,6 +423,7 @@ public class SellerDashboardController {
 
         // FIX: Include APPROVED (sắp diễn ra) + RUNNING + OPEN
         List<Auction> live = allAuctions.stream()
+                .filter(a -> a.getSeller() != null)
                 .filter(a -> a.getStatus() == AuctionStatus.RUNNING
                         || a.getStatus() == AuctionStatus.OPEN
                         || a.getStatus() == AuctionStatus.APPROVED)
@@ -493,6 +491,11 @@ public class SellerDashboardController {
                 badge.setStyle(base + "-fx-background-color: rgba(245,197,24,0.2); -fx-text-fill: #F5C518;");
             }
             case FINISHED, PAID -> {
+                if (a.getStatus() == AuctionStatus.FINISHED && a.getHighestBidder() == null) {
+                    badge.setText("⏹ Không Người Mua");
+                    badge.setStyle(base + "-fx-background-color: rgba(127,140,141,0.2); -fx-text-fill: #7f8c8d;");
+                    return badge;
+                }
                 badge.setText("✅ Đã Bán");
                 badge.setStyle(base + "-fx-background-color: rgba(39,174,96,0.2); -fx-text-fill: #27ae60;");
             }
@@ -666,11 +669,8 @@ public class SellerDashboardController {
         // Tạo Auction với thời gian user đã chọn
         Auction newAuction = new Auction(newItem, currentUser, startTime, endTime);
 
+        pendingPublishName = name;
         NetworkClient.getInstance().sendRequest(new Request(ActionType.CREATE_AUCTION, newAuction));
-        showAlert("✅ Đang đăng sản phẩm...",
-                "Sản phẩm \"" + name + "\" đang được gửi lên server.\n"
-                        + "Kho hàng sẽ cập nhật ngay khi server xác nhận.");
-        onClearFormClick(null);
     }
 
     /**
@@ -741,6 +741,10 @@ public class SellerDashboardController {
     @FXML
     public void onClearFormClick(ActionEvent event) {
         if (txtName != null) txtName.clear();
+        if (datePickerStart != null) datePickerStart.setValue(null);
+        if (txtTimeStart != null) txtTimeStart.clear();
+        if (datePickerEnd != null) datePickerEnd.setValue(null);
+        if (txtTimeEnd != null) txtTimeEnd.clear();
         if (txtStartingPrice != null) txtStartingPrice.clear();
         if (txtDescription != null) txtDescription.clear();
         if (comboCategory != null) comboCategory.getSelectionModel().clearSelection();
