@@ -92,50 +92,45 @@ public class Auction extends Entity implements Serializable {
     public synchronized void processBid(BidTransaction transaction) throws AuctionException {
         Objects.requireNonNull(transaction, "Giao dịch đặt giá không được null");
         Bidder newBidder = transaction.getBidder();
-        double newBidAmount = roundCurrency(transaction.getBidAmount());
+        double newBidAmount = validateBid(transaction);
+        Bidder previousHighest = this.highestBidder;
+        boolean selfRaise = previousHighest != null && previousHighest.getId().equals(newBidder.getId());
 
-        // 1. Kiểm tra tính hợp lệ của lượt đặt giá
-        validateBid(transaction);
-
-        // 2. Gia hạn phiên nếu có lượt đặt giá phút chót
-        applyAntiSniping();
-
-        // 3. Hoàn tiền tạm giữ cho người dẫn đầu cũ (Khóa đồng bộ trên đối tượng Bidder)
-        if (this.highestBidder != null) {
-            double refund = roundCurrency(this.currentHighestBid);
-            synchronized (this.highestBidder) {
-                this.highestBidder.setBalance(roundCurrency(this.highestBidder.getBalance() + refund));
-            }
-            if (!this.highestBidder.getId().equals(newBidder.getId())) {
-                System.out.printf("↩️  [REFUND] Hoàn %.2f cho %s (bị vượt bởi %s)%n",
-                        refund, this.highestBidder.getUserName(), newBidder.getUserName());
-            } else {
-                System.out.printf("🔄 [SELF-RAISE] Hoàn %.2f cho %s (tự nâng từ %.2f → %.2f, chỉ trừ delta %.2f)%n",
-                        refund, this.highestBidder.getUserName(),
-                        this.currentHighestBid, newBidAmount,
-                        newBidAmount - this.currentHighestBid);
-            }
-        }
-
-        // 4. Trừ tiền từ ví của Bidder mới NGAY TRONG KHỐI SYNCHRONIZED (Trước khi Auto-Bid chạy!)
         synchronized (newBidder) {
-            newBidder.setBalance(roundCurrency(newBidder.getBalance() - newBidAmount));
+            double effectiveBalance = newBidder.getBalance();
+            if (selfRaise) {
+                effectiveBalance = roundCurrency(effectiveBalance + this.currentHighestBid);
+            }
+            if (effectiveBalance < newBidAmount) {
+                throw new InsufficientBalanceException("Số dư không đủ.", newBidder.getBalance(), newBidAmount);
+            }
+            newBidder.setBalance(roundCurrency(effectiveBalance - newBidAmount));
             newBidder.addTransaction(transaction);
         }
 
-        // 5. Cập nhật trạng thái phiên đấu giá
+        // Chỉ hoàn tiền sau khi đã nhả khóa của người đặt giá mới.
+        if (previousHighest != null && !selfRaise) {
+            double refund = roundCurrency(this.currentHighestBid);
+            synchronized (previousHighest) {
+                previousHighest.setBalance(roundCurrency(previousHighest.getBalance() + refund));
+            }
+            System.out.printf("↩️  [REFUND] Hoàn %.2f cho %s (bị vượt bởi %s)%n",
+                    refund, previousHighest.getUserName(), newBidder.getUserName());
+        }
+
+        applyAntiSniping();
         this.currentHighestBid = newBidAmount;
         this.highestBidder = newBidder;
         this.bidHistory.add(transaction);
 
-        // 6. Thông báo bất đồng bộ tới các Observer
+        // Thông báo bất đồng bộ tới các Observer
         notifyObservers(transaction);
 
-        // 7. Kích hoạt hệ thống đấu giá tự động (Auto-Bid)
+        // Kích hoạt hệ thống đấu giá tự động (Auto-Bid)
         triggerAutoBids();
     }
 
-    private void validateBid(BidTransaction transaction) throws AuctionException {
+    private double validateBid(BidTransaction transaction) throws AuctionException {
         if (LocalDateTime.now().isAfter(this.endTime)) {
             throw new AuctionFinishedException("Phiên đấu giá đã kết thúc vào lúc " + this.endTime);
         }
@@ -146,8 +141,9 @@ public class Auction extends Entity implements Serializable {
             throw new AuctionClosedException("Phiên đấu giá không ở trạng thái hoạt động. Trạng thái: " + this.status);
         }
 
-        double bidAmount = roundCurrency(transaction.getBidAmount());
-        if (bidAmount <= 0) {
+        double rawAmount = transaction.getBidAmount();
+        double bidAmount = roundCurrency(rawAmount);
+        if (!Double.isFinite(rawAmount) || bidAmount <= 0) {
             throw new InvalidBidException("Giá thầu không hợp lệ. Vui lòng nhập số tiền lớn hơn 0.");
         }
 
@@ -161,16 +157,7 @@ public class Auction extends Entity implements Serializable {
             throw new InvalidBidException("Người bán không được phép tự đấu giá sản phẩm của mình!");
         }
 
-        // Nếu cùng 1 người tự nâng giá (self-raise), số dư thực tế khả dụng bao gồm cả khoản tiền đang đặt cọc ở phiên này
-        synchronized (bidder) {
-            double effectiveBalance = bidder.getBalance();
-            if (this.highestBidder != null && this.highestBidder.getId().equals(bidder.getId())) {
-                effectiveBalance = roundCurrency(effectiveBalance + this.currentHighestBid);
-            }
-            if (effectiveBalance < bidAmount) {
-                throw new InsufficientBalanceException("Số dư không đủ.", bidder.getBalance(), bidAmount);
-            }
-        }
+        return bidAmount;
     }
 
     private synchronized void applyAntiSniping() {
@@ -228,7 +215,15 @@ public class Auction extends Entity implements Serializable {
 
                         validateBid(autoTx);
 
-                        // 1. Hoàn tiền cho người dẫn đầu cũ
+                        synchronized (autoBidder) {
+                            double balance = autoBidder.getBalance();
+                            if (balance < targetPrice) {
+                                throw new InsufficientBalanceException("Số dư không đủ.", balance, targetPrice);
+                            }
+                            autoBidder.setBalance(roundCurrency(balance - targetPrice));
+                            autoBidder.addTransaction(autoTx);
+                        }
+
                         if (previousHighest != null && !previousHighest.getId().equals(autoBidder.getId())) {
                             synchronized (previousHighest) {
                                 previousHighest.setBalance(roundCurrency(previousHighest.getBalance() + previousBidAmount));
@@ -237,16 +232,9 @@ public class Auction extends Entity implements Serializable {
                                     previousBidAmount, previousHighest.getUserName());
                         }
 
-                        // 2. Trừ tiền của người đặt Auto-Bid mới
-                        synchronized (autoBidder) {
-                            autoBidder.setBalance(roundCurrency(autoBidder.getBalance() - targetPrice));
-                        }
-
-                        // 3. Cập nhật phiên đấu giá
                         this.currentHighestBid = targetPrice;
                         this.highestBidder = autoBidder;
                         this.bidHistory.add(autoTx);
-                        autoBidder.addTransaction(autoTx);
 
                         System.out.printf("💸 [AUTOBID DEDUCT] Trừ %.2f từ %s (số dư còn: %.2f)%n",
                                 targetPrice, autoBidder.getUserName(), autoBidder.getBalance());
