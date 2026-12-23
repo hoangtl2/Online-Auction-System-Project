@@ -21,15 +21,15 @@ public class AutoBidRule implements Serializable {
     private boolean active;
 
     public AutoBidRule(Bidder bidder, double maxBid, double increment) {
+        this(bidder, maxBid, increment, LocalDateTime.now(), true);
+    }
+
+    public AutoBidRule(Bidder bidder, double maxBid, double increment, LocalDateTime registerTime, boolean active) {
         this.bidder = bidder;
         this.maxBid = maxBid;
         this.increment = increment;
-        
-        // 3. TỰ ĐỘNG CHỐT GIỜ NGAY KHI VỪA TẠO LUẬT
-        this.registerTime = LocalDateTime.now(); 
-        
-        // Mặc định khi vừa đăng ký xong, lệnh này luôn có hiệu lực
-        this.active = true; 
+        this.registerTime = registerTime != null ? registerTime : LocalDateTime.now();
+        this.active = active;
     }
 
     // --- GETTERS CHO DỮ LIỆU CỐ ĐỊNH ---

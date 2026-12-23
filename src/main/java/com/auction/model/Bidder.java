@@ -15,6 +15,7 @@ import com.auction.exception.AuctionClosedException;
 import com.auction.exception.InsufficientBalanceException;
 import com.auction.utils.AuctionObserver;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 public class Bidder extends User implements AuctionObserver {
     // ID phiên bản để tránh lỗi khi nâng cấp code sau này
@@ -31,6 +32,27 @@ public class Bidder extends User implements AuctionObserver {
         this.heldBalance = 0.0;
         this.transactionHistory = new CopyOnWriteArrayList<>();
         this.walletHistory      = new CopyOnWriteArrayList<>();
+    }
+
+    public synchronized void rebindAuctions(Function<String, Auction> auctionById) {
+        if (auctionById == null || transactionHistory == null || transactionHistory.isEmpty()) {
+            return;
+        }
+        List<BidTransaction> transactions = new ArrayList<>(transactionHistory.size());
+        boolean changed = false;
+        for (BidTransaction tx : transactionHistory) {
+            Auction auction = tx.getAuction();
+            Auction managedAuction = auction == null ? null : auctionById.apply(auction.getAuctionId());
+            if (managedAuction != null) {
+                tx = new BidTransaction(managedAuction, this, tx.getBidAmount(), tx.getTimestamp());
+                changed = true;
+            }
+            transactions.add(tx);
+        }
+        if (changed) {
+            transactionHistory.clear();
+            transactionHistory.addAll(transactions);
+        }
     }
 
     // ── Số dư khả dụng (tiền còn được dùng) ──────────────────────────────────
