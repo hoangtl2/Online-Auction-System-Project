@@ -2,7 +2,7 @@ package com.auction.controller;
 
 import com.auction.client.NetworkClient;
 import com.auction.protocol.StatusType;
-import com.auction.utils.NotificationUtil;
+import com.auction.utils.UserManager;
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
@@ -104,6 +104,7 @@ public class RegisterController {
 
     @FXML
     public void onRegisterClick(ActionEvent event) {
+        if (btnRegister.isDisabled()) return;
         String username = safe(txtUsername);
         String email    = safe(txtEmail);
         String password = getPassword();
@@ -126,8 +127,8 @@ public class RegisterController {
         if (username.length() < 4) {
             showStatus("❌ Tên đăng nhập phải có ít nhất 4 ký tự!", "#e74c3c"); return;
         }
-        if (!email.toLowerCase().endsWith("@gmail.com")) {
-            showStatus("❌ Email phải có định dạng @gmail.com!", "#e74c3c"); return;
+        if (!UserManager.isValidEmail(email)) {
+            showStatus("❌ Email không hợp lệ! (VD: ten@example.com)", "#e74c3c"); return;
         }
         if (password.length() < 6) {
             showStatus("❌ Mật khẩu phải có ít nhất 6 ký tự!", "#e74c3c"); return;
@@ -140,15 +141,25 @@ public class RegisterController {
             }
         }
 
-        if (btnRegister != null) btnRegister.setDisable(true);
+        if (!chkTerms.isSelected()) {
+            showStatus("❌ Vui lòng đồng ý với điều khoản sử dụng!", "#e74c3c");
+            return;
+        }
+        if (!NetworkClient.getInstance().isConnected()) {
+            showStatus(ControllerResponses.CONNECTION_ERROR, "#e74c3c");
+            return;
+        }
 
-        // FIX C-04: dùng addEventListener("register", ...) thay vì setOnResponseReceived
-        // Tránh (1) ghi đè listener của màn hình khác, (2) bug gọi 2 lần liên tiếp.
+        btnRegister.setDisable(true);
         NetworkClient.getInstance().addEventListener("register", response -> {
             Platform.runLater(() -> {
-                // Gỡ listener ngay sau khi nhận response đầu tiên
+                if (!btnRegister.isDisable() || !ControllerResponses.isAuthReply(response, Void.class)) return;
                 NetworkClient.getInstance().removeEventListener("register");
-                if (btnRegister != null) btnRegister.setDisable(false);
+                btnRegister.setDisable(false);
+                if (ControllerResponses.connectionFailed(response.getMessage())) {
+                    showStatus(ControllerResponses.CONNECTION_ERROR, "#e74c3c");
+                    return;
+                }
                 if (response.getStatus() == StatusType.SUCCESS) {
                     showStatus("✅ " + response.getMessage(), "#27ae60");
                     new Thread(() -> {

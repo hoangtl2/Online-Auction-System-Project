@@ -101,96 +101,68 @@ public class DepositWithdrawController {
         if (response == null) return;
         if (UIUtils.handleForceLogout(response, currentUser, rootPane,
                 () -> NetworkClient.getInstance().removeEventListener(LISTENER_KEY))) return;
+        String msg = response.getMessage();
+        if (ControllerResponses.connectionFailed(msg) && pendingType != null) {
+            Label label = "deposit".equals(pendingType) ? lblDepositMessage : lblWithdrawMessage;
+            setPendingType(null);
+            setMsg(label, ControllerResponses.CONNECTION_ERROR, "#e74c3c");
+        }
         if (UIUtils.handleConnectionEvent(response, rootPane, null)) return;
 
-        String msg = response.getMessage();
-        // Bỏ qua mọi broadcast không liên quan
-        if (isIgnoredBroadcast(msg)) return;
-
-        if (response.getStatus() == StatusType.SUCCESS) {
-            // FIX BUG B: Server trả về WalletTransaction đã được persist — dùng trực tiếp
-            if (response.getData() instanceof WalletTransaction serverTx) {
-                double newBalance = serverTx.getBalanceAfter();
-                // Cập nhật balance trong model local
-                setBalance(newBalance);
-                // Thêm WalletTransaction từ server vào list local (server đã lưu vào file)
-                addWalletHistory(serverTx);
-
-                String savedType = pendingType;
-                pendingType = null;
+        if (ControllerResponses.isBalanceUpdate(msg)) {
+            String[] parts = msg.split("\\|", 2);
+            if (parts.length == 2 && currentUser.getUserName().equals(parts[1])
+                    && response.getData() instanceof Double bal) {
+                setBalance(bal);
                 updateSummaryCards();
-                renderHistory();
-
-                if ("deposit".equals(savedType) || serverTx.getType() == WalletTransaction.Type.DEPOSIT) {
-                    setMsg(lblDepositMessage,
-                            "✅ Nạp thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    clearField(txtDepositAmount);
-                } else if ("withdraw".equals(savedType) || serverTx.getType() == WalletTransaction.Type.WITHDRAW) {
-                    setMsg(lblWithdrawMessage,
-                            "✅ Rút thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    clearField(txtWithdrawAmount);
-                }
-                return;
             }
-
-            // Backward compat: Server cũ trả về Double balance (không có WalletTransaction)
-            if (response.getData() instanceof Double newBalance) {
-                double oldBalance = getBalance();
-                double diff = newBalance - oldBalance;
-
-                setBalance(newBalance);
-
-                if (pendingType != null) {
-                    WalletTransaction.Type wType = "deposit".equals(pendingType)
-                            ? WalletTransaction.Type.DEPOSIT
-                            : WalletTransaction.Type.WITHDRAW;
-                    double amount = Math.abs(diff) > 0.001 ? Math.abs(diff)
-                            : (pendingType.equals("deposit") ? extractAmount(txtDepositAmount) : extractAmount(txtWithdrawAmount));
-                    addWalletHistory(new WalletTransaction(wType, amount, newBalance));
-                }
-
-                String savedType = pendingType;
-                pendingType = null;
-                updateSummaryCards();
-                renderHistory();
-
-                if ("deposit".equals(savedType)) {
-                    setMsg(lblDepositMessage,
-                            "✅ Nạp thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    clearField(txtDepositAmount);
-                } else if ("withdraw".equals(savedType)) {
-                    setMsg(lblWithdrawMessage,
-                            "✅ Rút thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    clearField(txtWithdrawAmount);
-                } else {
-                    if (diff >= 0) {
-                        setMsg(lblDepositMessage,
-                                "✅ Nạp thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    } else {
-                        setMsg(lblWithdrawMessage,
-                                "✅ Rút thành công! Số dư: " + CurrencyFormatter.format(newBalance), "#4CAF50");
-                    }
-                }
-            }
-
-        } else if (response.getStatus() == StatusType.ERROR) {
-            String errMsg = "❌ " + (msg != null ? msg : "Lỗi không xác định");
-            if ("deposit".equals(pendingType)) setMsg(lblDepositMessage, errMsg, "#e74c3c");
-            else if ("withdraw".equals(pendingType)) setMsg(lblWithdrawMessage, errMsg, "#e74c3c");
-            pendingType = null;
+            return;
         }
-    }
+        if (ControllerResponses.isIgnoredBroadcast(msg) || pendingType == null) return;
 
+        boolean deposit = "deposit".equals(pendingType);
+        Label label = deposit ? lblDepositMessage : lblWithdrawMessage;
+        TextField field = deposit ? txtDepositAmount : txtWithdrawAmount;
+        if (response.getStatus() != StatusType.SUCCESS) {
+            if (response.getData() != null) return;
+            setPendingType(null);
+            setMsg(label, "❌ " + (msg != null ? msg : "Lỗi không xác định"), "#e74c3c");
+            return;
+        }
+
+        WalletTransaction.Type expected = deposit ? WalletTransaction.Type.DEPOSIT : WalletTransaction.Type.WITHDRAW;
+        WalletTransaction transaction;
+        if (response.getData() instanceof WalletTransaction serverTx) {
+            if (serverTx.getType() != expected) return;
+            transaction = serverTx;
+        } else if (response.getData() instanceof Double balance) {
+            // Server cũ chỉ trả về số dư sau giao dịch.
+            double diff = Math.abs(balance - getBalance());
+            transaction = new WalletTransaction(expected, diff > 0.001 ? diff : extractAmount(field), balance);
+        } else {
+            return;
+        }
+
+        setPendingType(null);
+        setBalance(transaction.getBalanceAfter());
+        addWalletHistory(transaction);
+        updateSummaryCards();
+        renderHistory();
+        setMsg(label, (deposit ? "✅ Nạp" : "✅ Rút") + " thành công! Số dư: "
+                + CurrencyFormatter.format(transaction.getBalanceAfter()), "#4CAF50");
+        clearField(field);
+    }
 
     // ─── Xử lý nút NẠP ──────────────────────────────────────────────────────
 
     @FXML public void onDepositClick(ActionEvent e) {
+        if (pendingType != null) return;
         double amount = validateAmount(txtDepositAmount, lblDepositMessage, "nạp");
         if (amount <= 0) return;
         if (amount > 1_000_000_000) {
             setMsg(lblDepositMessage, "⚠️ Tối đa 1 tỷ mỗi lần nạp!", "#f39c12"); return;
         }
-        pendingType = "deposit";
+        setPendingType("deposit");
         setMsg(lblDepositMessage, "⏳ Đang xử lý...", "#A0A0A0");
         NetworkClient.getInstance().sendRequest(
                 new Request(ActionType.DEPOSIT, currentUser.getUserName() + "|" + amount));
@@ -205,6 +177,7 @@ public class DepositWithdrawController {
     // ─── Xử lý nút RÚT ──────────────────────────────────────────────────────
 
     @FXML public void onWithdrawClick(ActionEvent e) {
+        if (pendingType != null) return;
         double amount = validateAmount(txtWithdrawAmount, lblWithdrawMessage, "rút");
         if (amount <= 0) return;
         double balance = getBalance();
@@ -213,7 +186,7 @@ public class DepositWithdrawController {
                     "❌ Số dư không đủ! Bạn có: " + CurrencyFormatter.format(balance), "#e74c3c");
             return;
         }
-        pendingType = "withdraw";
+        setPendingType("withdraw");
         setMsg(lblWithdrawMessage, "⏳ Đang xử lý...", "#A0A0A0");
         NetworkClient.getInstance().sendRequest(
                 new Request(ActionType.WITHDRAW, currentUser.getUserName() + "|" + amount));
@@ -358,13 +331,10 @@ public class DepositWithdrawController {
     }
 
     /** Bỏ qua broadcast không liên quan */
-    private boolean isIgnoredBroadcast(String msg) {
-        if (msg == null) return false;
-        return msg.startsWith("AUCTION_") || msg.startsWith("UPDATE_AUCTION")
-                || msg.startsWith("SELLER_BALANCE_UPDATE|")
-                || msg.startsWith("DUYỆT_OK|") || msg.startsWith("TỪ_CHỐI_OK|")
-                || msg.equals("Đặt giá thành công!") || msg.equals("AUTOBID_OK")
-                || msg.startsWith("AUTOBID_ERROR");
+    private void setPendingType(String type) {
+        pendingType = type;
+        btnDeposit.setDisable(type != null);
+        btnWithdraw.setDisable(type != null);
     }
 
     // ─── Navigation ──────────────────────────────────────────────────────────
