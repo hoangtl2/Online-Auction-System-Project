@@ -8,6 +8,7 @@ import com.auction.protocol.ActionType;
 import java.util.List;
 import com.auction.protocol.Request;
 import com.auction.protocol.Response;
+import com.auction.protocol.SerializationFilter;
 import com.auction.protocol.StatusType;
 import javafx.application.Platform;
 
@@ -125,6 +126,7 @@ public class NetworkClient {
             out = new ObjectOutputStream(socket.getOutputStream());
             out.flush();
             in = new ObjectInputStream(socket.getInputStream());
+            SerializationFilter.apply(in);
 
             isReconnecting = false;
             System.out.println("✅ Đã kết nối thành công tới Server!");

@@ -1,5 +1,6 @@
 package com.auction.dao;
 
+import com.auction.protocol.SerializationFilter;
 import java.io.*;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -79,6 +80,7 @@ public class FileDataManager {
         }
 
         try (ObjectInputStream ois = new ObjectInputStream(new FileInputStream(file))) {
+            SerializationFilter.apply(ois);
             return ois.readObject();
 
         } catch (InvalidClassException e) {
