@@ -15,7 +15,11 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.net.Socket;
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 
 /**
@@ -135,6 +139,30 @@ public class ClientHandler implements Runnable {
         return new Response(StatusType.ERROR, "Bạn không có quyền thực hiện thao tác này.", null);
     }
 
+    private Map<Bidder, Double> snapshotParticipantBalances(Auction auction, Bidder extra) {
+        Map<Bidder, Double> balances = new HashMap<>();
+        if (extra != null) balances.put(extra, extra.getBalance());
+        Bidder leader = auction.getHighestBidder();
+        if (leader != null) balances.put(leader, leader.getBalance());
+        for (AutoBidRule rule : auction.getAutoBidRules()) {
+            if (rule.isActive()) {
+                Bidder bidder = rule.getBidder();
+                balances.put(bidder, bidder.getBalance());
+            }
+        }
+        return balances;
+    }
+
+    private void notifyChangedBalances(Map<Bidder, Double> before, Bidder exclude) {
+        before.forEach((bidder, oldBalance) -> {
+            double balance = bidder.getBalance();
+            if (bidder != exclude && Double.compare(balance, oldBalance) != 0) {
+                ServerApp.sendToUser(bidder.getId(), new Response(StatusType.SUCCESS,
+                        "BIDDER_BALANCE_UPDATE|" + bidder.getUserName(), balance));
+            }
+        });
+    }
+
     Response processRequest(Request request) {
         if (request == null || request.getAction() == null) return forbidden();
         ActionType action = request.getAction();
@@ -226,19 +254,13 @@ public class ClientHandler implements Runnable {
                 // ─── ĐẶT GIÁ ─────────────────────────────────────────────────────
             case PLACE_BID:
                 try {
-                    BidPayload bidData = (BidPayload) request.getPayload();
+                    if (!(request.getPayload() instanceof BidPayload bidData)) {
+                        return new Response(StatusType.ERROR, "Dữ liệu đặt giá không hợp lệ.", null);
+                    }
 
                     Auction auction = AuctionManager.getInstance().getAuctionById(bidData.getAuctionId());
                     if (auction == null) {
                         return new Response(StatusType.ERROR, "Phiên đấu giá không tồn tại.", null);
-                    }
-
-                    // Cho phép đặt giá khi RUNNING hoặc APPROVED (đã được duyệt)
-                    if (auction.getStatus() != AuctionStatus.RUNNING &&
-                            auction.getStatus() != AuctionStatus.OPEN &&
-                            auction.getStatus() != AuctionStatus.APPROVED) {
-                        return new Response(StatusType.ERROR,
-                                "Phiên đấu giá không ở trạng thái có thể đặt giá. Trạng thái: " + auction.getStatus(), null);
                     }
 
                     Bidder realBidder = (Bidder) actor;
@@ -251,8 +273,16 @@ public class ClientHandler implements Runnable {
                     // ⇒ Cho phép hoán đổi sang AutoBidStrategy hoặc strategy khác không sửa code này
                     BidTransaction manualTx = new BidTransaction(auction, realBidder, bidData.getBidAmount());
                     BidContext bidContext = new BidContext(ManualBidStrategy.getInstance());
-                    bidContext.executeBid(auction, manualTx);
-                    realBidder.addTransaction(manualTx);
+                    Map<Bidder, Double> beforeBalances;
+                    synchronized (auction) {
+                        if (auction.getStatus() != AuctionStatus.RUNNING && auction.getStatus() != AuctionStatus.OPEN) {
+                            return new Response(StatusType.ERROR,
+                                    "Phiên đấu giá không ở trạng thái có thể đặt giá. Trạng thái: " + auction.getStatus(), null);
+                        }
+                        beforeBalances = snapshotParticipantBalances(auction, realBidder);
+                        bidContext.executeBid(auction, manualTx);
+                    }
+                    notifyChangedBalances(beforeBalances, realBidder);
 
                     AuctionManager.getInstance().updateAuction(auction);
 
@@ -338,51 +368,67 @@ public class ClientHandler implements Runnable {
                             // FIX #8: Hủy/reset TẤT CẢ phiên mà bidder đã tham gia (qua bidHistory)
                             List<Auction> bannedBidderAuctions = AuctionManager.getInstance().getAllAuctions();
                             for (Auction a : bannedBidderAuctions) {
+                                boolean changed = false;
                                 synchronized (a) {
-                                    a.getAutoBidRules().stream()
-                                            .filter(rule -> rule.getBidder().getId().equals(bannedBidder.getId()))
-                                            .forEach(rule -> rule.setActive(false));
+                                    for (var rule : a.getAutoBidRules()) {
+                                        if (rule.isActive() && rule.getBidder().getId().equals(bannedBidder.getId())) {
+                                            rule.setActive(false);
+                                            changed = true;
+                                        }
+                                    }
                                 }
-                                if (a.getStatus() != AuctionStatus.RUNNING
-                                        && a.getStatus() != AuctionStatus.OPEN
-                                        && a.getStatus() != AuctionStatus.APPROVED) continue;
-                                boolean participated = a.getBidHistory().stream()
+                                boolean eligible = a.getStatus() == AuctionStatus.RUNNING
+                                        || a.getStatus() == AuctionStatus.OPEN
+                                        || a.getStatus() == AuctionStatus.APPROVED;
+                                boolean participated = eligible && a.getBidHistory().stream()
                                         .anyMatch(bt -> bt.getBidder().getUserName()
                                                 .equals(bannedBidder.getUserName()));
-                                if (!participated) continue;
-                                if (a.getHighestBidder() != null
+                                if (participated && a.getHighestBidder() != null
                                         && a.getHighestBidder().getUserName()
                                         .equals(bannedBidder.getUserName())) {
                                     a.refundOnCancel();
                                     a.setStatus(AuctionStatus.CANCELED);
-                                    AuctionManager.getInstance().updateAuction(a);
+                                    ServerApp.cancelAutoClose(a.getAuctionId());
+                                    changed = true;
                                     System.out.println("🚫 [BAN CASCADE] Hủy phiên "
                                             + a.getItem().getNameItem() + " (bidder đang dẫn đầu)");
-                                } else {
+                                } else if (participated) {
                                     System.out.println("ℹ️ [BAN INFO] Bidder " + bannedBidder.getUserName()
                                             + " tham gia phiên " + a.getItem().getNameItem()
                                             + " nhưng không dẫn đầu — tiếp tục bình thường.");
                                 }
+                                if (changed) {
+                                    AuctionManager.getInstance().updateAuction(a);
+                                }
                             }
-                            ServerApp.getAuctionDAO().saveDataToFile();
                             ServerApp.getUserDAO().saveDataToFile();
                             ServerApp.broadcastAuctionUpdate(
                                     AuctionManager.getInstance().getAllAuctions(), "AUCTION_CANCELED");
                         } else if (targetUser instanceof Seller bannedSeller) {
-                            // FIX: Seller bị ban → hủy các phiên PENDING/APPROVED của seller đó
-                            List<Auction> allAuctions = AuctionManager.getInstance().getAllAuctions();
-                            for (Auction a : allAuctions) {
-                                if (a.getSeller().getUserName().equals(bannedSeller.getUserName())
-                                        && (a.getStatus() == AuctionStatus.PENDING_APPROVAL
-                                        || a.getStatus() == AuctionStatus.APPROVED)) {
+                            Set<Bidder> refundedBidders = new HashSet<>();
+                            for (Auction a : AuctionManager.getInstance().getAllAuctions()) {
+                                if (!a.getSeller().getUserName().equals(bannedSeller.getUserName())) continue;
+                                synchronized (a) {
+                                    AuctionStatus status = a.getStatus();
+                                    if (status == AuctionStatus.RUNNING || status == AuctionStatus.OPEN) {
+                                        Bidder leader = a.getHighestBidder();
+                                        a.refundOnCancel();
+                                        if (leader != null) refundedBidders.add(leader);
+                                    } else if (status != AuctionStatus.PENDING_APPROVAL && status != AuctionStatus.APPROVED) {
+                                        continue;
+                                    }
                                     a.setStatus(AuctionStatus.CANCELED);
-                                    AuctionManager.getInstance().updateAuction(a);
-                                    System.out.println("🚫 [BAN CASCADE] Hủy phiên "
-                                            + a.getItem().getNameItem() + " (seller bị khóa)");
                                 }
+                                ServerApp.cancelAutoClose(a.getAuctionId());
+                                AuctionManager.getInstance().updateAuction(a);
+                                System.out.println("🚫 [BAN CASCADE] Hủy phiên "
+                                        + a.getItem().getNameItem() + " (seller bị khóa)");
                             }
-                            ServerApp.getAuctionDAO().saveDataToFile();
                             ServerApp.getUserDAO().saveDataToFile();
+                            for (Bidder bidder : refundedBidders) {
+                                ServerApp.sendToUser(bidder.getId(), new Response(StatusType.SUCCESS,
+                                        "BIDDER_REFUND|" + bidder.getUserName(), bidder.getBalance()));
+                            }
                             ServerApp.broadcastAuctionUpdate(
                                     AuctionManager.getInstance().getAllAuctions(), "AUCTION_CANCELED");
                         }
@@ -415,9 +461,9 @@ public class ClientHandler implements Runnable {
                         // FIX: Hoàn tiền cho bidder đang thắng (nếu có) trước khi hủy
                         Bidder refundedBidder = auctionToCancel.getHighestBidder();
                         auctionToCancel.refundOnCancel();
+                        ServerApp.cancelAutoClose(auctionToCancel.getAuctionId());
 
                         AuctionManager.getInstance().updateAuction(auctionToCancel);
-                        ServerApp.getAuctionDAO().saveDataToFile();
                         ServerApp.getUserDAO().saveDataToFile();
 
                         List<Auction> allAfterCancel = AuctionManager.getInstance().getAllAuctions();
@@ -480,7 +526,6 @@ public class ClientHandler implements Runnable {
                     }
 
                     AuctionManager.getInstance().updateAuction(toApprove);
-                    ServerApp.getAuctionDAO().saveDataToFile();
 
                     // FIX: Broadcast với toàn bộ List<Auction> — client filter nhất quán
                     List<Auction> allAfterApprove = AuctionManager.getInstance().getAllAuctions();
@@ -501,10 +546,13 @@ public class ClientHandler implements Runnable {
                     if (toReject == null)
                         return new Response(StatusType.ERROR, "Không tìm thấy phiên.", null);
 
-                    // FIX: Set REJECTED thay vì CANCELED — seller thấy đúng lý do
-                    toReject.setStatus(AuctionStatus.REJECTED);
+                    synchronized (toReject) {
+                        if (toReject.getStatus() != AuctionStatus.PENDING_APPROVAL) {
+                            return new Response(StatusType.ERROR, "Chỉ có thể từ chối phiên đang chờ duyệt.", null);
+                        }
+                        toReject.setStatus(AuctionStatus.REJECTED);
+                    }
                     AuctionManager.getInstance().updateAuction(toReject);
-                    ServerApp.getAuctionDAO().saveDataToFile();
 
                     // FIX: Broadcast với List<Auction>
                     List<Auction> allAfterReject = AuctionManager.getInstance().getAllAuctions();
@@ -526,7 +574,9 @@ public class ClientHandler implements Runnable {
                 // đặt ngay trước case DEPOSIT (hoặc trước "default").
             case SET_AUTOBID:
                 try {
-                    AutoBidPayload abPayload = (AutoBidPayload) request.getPayload();
+                    if (!(request.getPayload() instanceof AutoBidPayload abPayload)) {
+                        return new Response(StatusType.ERROR, "AUTOBID_ERROR: Dữ liệu không hợp lệ.", null);
+                    }
 
                     Auction abAuction = AuctionManager.getInstance()
                             .getAuctionById(abPayload.getAuctionId());
@@ -538,17 +588,23 @@ public class ClientHandler implements Runnable {
                     if (!actor.getUserName().equals(abPayload.getBidderId())) return forbidden();
 
                     if (abPayload.isEnable()) {
-                        // BẬT AutoBid: đăng ký rule vào phiên
-                        abAuction.registerAutoBid(abBidder,
-                                abPayload.getMaxAmount(),
-                                abPayload.getIncrementAmount());
+                        Map<Bidder, Double> beforeBalances = null;
+                        synchronized (abAuction) {
+                            if (abAuction.getStatus() != AuctionStatus.RUNNING && abAuction.getStatus() != AuctionStatus.OPEN) {
+                                return new Response(StatusType.ERROR,
+                                        "AUTOBID_ERROR: Phiên đấu giá không ở trạng thái hoạt động.", null);
+                            }
+                            abAuction.registerAutoBid(abBidder, abPayload.getMaxAmount(), abPayload.getIncrementAmount());
 
-                        // BUG #7 FIX: Trigger autobid NGAY nếu bidder không phải dẫn đầu
-                        // Không cần chờ người khác bid mới autobid mới kích hoạt
-                        if (abAuction.getHighestBidder() == null
-                                || !abAuction.getHighestBidder().getUserName()
-                                .equals(abBidder.getUserName())) {
-                            abAuction.triggerAutoBidsPublic();
+                            Bidder leader = abAuction.getHighestBidder();
+                            if (leader == null || !leader.getUserName().equals(abBidder.getUserName())) {
+                                beforeBalances = snapshotParticipantBalances(abAuction, abBidder);
+                                abAuction.triggerAutoBidsPublic();
+                            }
+                        }
+                        if (beforeBalances != null) {
+                            notifyChangedBalances(beforeBalances, null);
+                            ServerApp.scheduleAutoClose(abAuction);
                             // Cập nhật lại bidder balance sau khi autobid
                             ServerApp.getUserDAO().saveDataToFile();
                             // Broadcast update giá mới
@@ -559,7 +615,7 @@ public class ClientHandler implements Runnable {
                         }
 
                         // Flush dữ liệu xuống file
-                        ServerApp.getAuctionDAO().saveDataToFile();
+                        AuctionManager.getInstance().updateAuction(abAuction);
 
                         System.out.println("🤖 [AUTOBID BẬT] " + abBidder.getUserName()
                                 + " | Phiên: " + abAuction.getItem().getNameItem());
@@ -569,18 +625,16 @@ public class ClientHandler implements Runnable {
 
                     } else {
                         // TẮT AutoBid: deactivate toàn bộ rule của bidder này trong phiên
-                        abAuction.getBidHistory(); // warm up (không cần thiết, chỉ minh hoạ)
-
-                        // Truy cập autoBidRules qua getter — cần thêm getter vào Auction
-                        // Xem hướng dẫn bên dưới nếu chưa có getAutoBidRules()
-                        if (abAuction.getAutoBidRules() != null) {
-                            abAuction.getAutoBidRules().stream()
-                                    .filter(r -> r.getBidder().getUserName()
-                                            .equals(abBidder.getUserName()))
-                                    .forEach(r -> r.setActive(false));
+                        synchronized (abAuction) {
+                            if (abAuction.getAutoBidRules() != null) {
+                                abAuction.getAutoBidRules().stream()
+                                        .filter(r -> r.getBidder().getUserName()
+                                                .equals(abBidder.getUserName()))
+                                        .forEach(r -> r.setActive(false));
+                            }
                         }
 
-                        ServerApp.getAuctionDAO().saveDataToFile();
+                        AuctionManager.getInstance().updateAuction(abAuction);
 
                         System.out.println("🤖 [AUTOBID TẮT] " + abBidder.getUserName()
                                 + " | Phiên: " + abAuction.getItem().getNameItem());
