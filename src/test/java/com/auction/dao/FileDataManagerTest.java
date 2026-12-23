@@ -3,8 +3,12 @@ package com.auction.dao;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
@@ -29,6 +33,29 @@ public class FileDataManagerTest {
         File file = new File(TEST_FILE_PATH);
         if (file.exists()) {
             file.delete();
+        }
+    }
+
+    @Test
+    void atomicOverwritePreservesLastGoodSaveOnFailure(@TempDir Path tempDir) throws IOException {
+        Path target = tempDir.resolve("data.dat");
+        String path = target.toString();
+        assertTrue(FileDataManager.saveToFile(List.of("old", "data"), path));
+        List<String> replacement = List.of("new");
+        assertTrue(FileDataManager.saveToFile(replacement, path));
+        assertEquals(replacement, FileDataManager.loadFromFile(path));
+        assertNoTempFiles(tempDir);
+
+        byte[] saved = Files.readAllBytes(target);
+        assertFalse(FileDataManager.saveToFile(new Object(), path));
+        assertArrayEquals(saved, Files.readAllBytes(target));
+        assertEquals(replacement, FileDataManager.loadFromFile(path));
+        assertNoTempFiles(tempDir);
+    }
+
+    private static void assertNoTempFiles(Path directory) throws IOException {
+        try (var files = Files.list(directory)) {
+            assertEquals(0, files.filter(file -> file.toString().endsWith(".tmp")).count());
         }
     }
 
