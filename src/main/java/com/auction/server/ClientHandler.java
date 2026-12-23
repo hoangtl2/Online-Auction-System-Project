@@ -1,6 +1,7 @@
 package com.auction.server;
 
 import com.auction.exception.AuctionException;
+import com.auction.exception.AuthenticationException;
 import com.auction.exception.InsufficientBalanceException;
 import com.auction.model.*;
 import com.auction.protocol.*;
@@ -15,6 +16,7 @@ import java.io.ObjectOutputStream;
 import java.net.Socket;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * ClientHandler — xử lý tất cả request từ một client cụ thể.
@@ -150,9 +152,11 @@ public class ClientHandler implements Runnable {
             case LOGIN:
                 bindSession(null);
                 try {
-                    String loginData = (String) request.getPayload();
-                    String[] credentials = loginData.split("\\|");
-                    if (credentials.length < 2) {
+                    if (!(request.getPayload() instanceof String loginData)) {
+                        return new Response(StatusType.ERROR, "Dữ liệu đăng nhập không hợp lệ.", null);
+                    }
+                    String[] credentials = loginData.split("\\|", 2);
+                    if (credentials.length != 2 || credentials[0].isBlank() || credentials[1].isEmpty()) {
                         return new Response(StatusType.ERROR, "Dữ liệu đăng nhập không hợp lệ.", null);
                     }
                     String username = credentials[0];
@@ -163,25 +167,35 @@ public class ClientHandler implements Runnable {
                         return new Response(StatusType.ERROR, "Sai tài khoản hoặc mật khẩu!", null);
                     }
                     synchronized (user) {
+                        String oldHash = user.getPassWord();
                         user.login(password);
                         bindSession(user);
+                        if (!Objects.equals(oldHash, user.getPassWord())) {
+                            ServerApp.getUserDAO().saveDataToFile();
+                        }
                     }
                     return new Response(StatusType.SUCCESS, "Đăng nhập thành công!", AccountProfile.of(user));
-                } catch (Exception e) {
+                } catch (AuthenticationException e) {
                     return new Response(StatusType.ERROR, e.getMessage(), null);
+                } catch (Exception e) {
+                    return new Response(StatusType.ERROR, "Dữ liệu đăng nhập không hợp lệ.", null);
                 }
 
                 // ─── ĐĂNG KÝ ─────────────────────────────────────────────────────
             case REGISTER:
                 try {
-                    String registerData = (String) request.getPayload();
-                    String[] data = registerData.split("\\|");
+                    if (!(request.getPayload() instanceof String registerData)) {
+                        return new Response(StatusType.ERROR, "Dữ liệu đăng ký không hợp lệ.", null);
+                    }
+                    String[] data = registerData.split("\\|", -1);
                     if (data.length < 3) {
                         return new Response(StatusType.ERROR, "Dữ liệu đăng ký không đủ.", null);
                     }
                     String regUsername = data[0];
                     String regPassword = data[1];
                     String regEmail    = data[2];
+                    String validationError = UserManager.validateRegistration(regUsername, regPassword, regEmail);
+                    if (validationError != null) return new Response(StatusType.ERROR, validationError, null);
                     String regRole     = (data.length >= 4) ? data[3] : "Bidder";
                     String adminCode   = (data.length >= 5) ? data[4] : null;
 
@@ -636,31 +650,60 @@ public class ClientHandler implements Runnable {
                 // ─── CẬP NHẬT HỒ SƠ ──────────────────────────────────────────────
             case UPDATE_PROFILE:
                 try {
-                    String profileData = (String) request.getPayload();
-                    // Dùng limit -1 để giữ phần tử rỗng ở cuối (tránh split bỏ sót)
-                    String[] parts = profileData.split("\\|", -1);
-                    if (parts.length < 3) {
+                    ProfileUpdatePayload update;
+                    if (request.getPayload() instanceof ProfileUpdatePayload payload) {
+                        update = payload;
+                    } else if (request.getPayload() instanceof String profileData) {
+                        String[] parts = profileData.split("\\|", -1);
+                        if (parts.length != 3 && parts.length != 4) {
+                            return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
+                        }
+                        update = new ProfileUpdatePayload(parts[0], parts[1],
+                                parts.length == 4 ? parts[2] : "", parts[parts.length - 1]);
+                    } else {
                         return new Response(StatusType.ERROR, "Dữ liệu không hợp lệ.", null);
                     }
-                    String username    = parts[0];
-                    String newEmail    = parts[1];
-                    String newPassword = parts[2];
 
+                    String username = Objects.toString(update.username(), "");
+                    String newEmail = Objects.toString(update.newEmail(), "").trim();
+                    String currentPassword = Objects.toString(update.currentPassword(), "");
+                    String newPassword = Objects.toString(update.newPassword(), "");
                     if (!actor.getUserName().equals(username)) return forbidden();
-                    User user = actor;
-                    boolean emailUpdated = false;
-                    if (!newEmail.isEmpty()) {
-                        user.setEmail(newEmail);
-                        emailUpdated = true;
+
+                    boolean wantsEmail = !newEmail.isEmpty();
+                    boolean wantsPassword = !newPassword.isEmpty();
+                    if (!wantsEmail && !wantsPassword) {
+                        return new Response(StatusType.ERROR, "Không có thông tin cần cập nhật.", null);
                     }
-                    if (!newPassword.isEmpty()) {
-                        user.setPassWord(user.hashPasswordPublic(newPassword));
+                    if (wantsEmail && !UserManager.isValidEmail(newEmail)) {
+                        return new Response(StatusType.ERROR, "Email không hợp lệ.", null);
+                    }
+                    synchronized (actor) {
+                        if (!hasActiveSession(actor)) {
+                            return new Response(StatusType.ERROR, "Vui lòng đăng nhập lại.", null);
+                        }
+                        if (wantsPassword) {
+                            if (currentPassword.isEmpty()) {
+                                return new Response(StatusType.ERROR, "Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu.", null);
+                            }
+                            if (!actor.verifyPassword(currentPassword)) {
+                                return new Response(StatusType.ERROR, "Mật khẩu hiện tại không đúng.", null);
+                            }
+                            if (newPassword.length() < 6) {
+                                return new Response(StatusType.ERROR, "Mật khẩu mới phải có ít nhất 6 ký tự.", null);
+                            }
+                        }
+                        if (wantsEmail) actor.setEmail(newEmail);
+                        if (wantsPassword) {
+                            actor.changePassword(newPassword);
+                            bindSession(actor);
+                        }
                     }
                     ServerApp.getUserDAO().saveDataToFile();
-                    String successMsg = emailUpdated
+                    String successMsg = wantsEmail
                             ? "Thay đổi email thành công!"
                             : "Đổi mật khẩu thành công!";
-                    return new Response(StatusType.SUCCESS, successMsg, AccountProfile.of(user));
+                    return new Response(StatusType.SUCCESS, successMsg, AccountProfile.of(actor));
                 } catch (Exception e) {
                     return new Response(StatusType.ERROR, "Lỗi khi cập nhật: " + e.getMessage(), null);
                 }

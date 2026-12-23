@@ -5,6 +5,7 @@ import com.auction.model.Bidder;
 import com.auction.model.Seller;
 import com.auction.model.User;
 import com.auction.protocol.ActionType;
+import com.auction.protocol.ProfileUpdatePayload;
 import com.auction.protocol.Request;
 import com.auction.protocol.StatusType;
 import com.auction.utils.AppContext;
@@ -136,8 +137,7 @@ public class SettingsController {
             NotificationUtil.showToast("Email không hợp lệ!", rootPane, "warning");
             return;
         }
-        // Gửi cập nhật lên server: username|newEmail|<password_rỗng>
-        String payload = currentUser.getUserName() + "|" + newEmail + "|";
+        ProfileUpdatePayload payload = new ProfileUpdatePayload(currentUser.getUserName(), newEmail, null, null);
         NetworkClient.getInstance().sendRequest(new Request(ActionType.UPDATE_PROFILE, payload));
         if (txtNewEmail != null) txtNewEmail.clear();
     }
@@ -161,8 +161,7 @@ public class SettingsController {
             return;
         }
 
-        // Gửi cập nhật: username|<email_rỗng>|newPassword
-        String payload = currentUser.getUserName() + "||" + newPass;
+        ProfileUpdatePayload payload = new ProfileUpdatePayload(currentUser.getUserName(), null, currentPass, newPass);
         NetworkClient.getInstance().sendRequest(new Request(ActionType.UPDATE_PROFILE, payload));
 
         if (txtCurrentPassword != null) txtCurrentPassword.clear();
