@@ -8,7 +8,6 @@ import com.auction.notification.NotificationService;
 import com.auction.notification.NotificationType;
 import com.auction.protocol.StatusType;
 import com.auction.utils.AppContext;
-import com.auction.utils.UIUtils;
 import javafx.application.Platform;
 import javafx.fxml.FXML;
 import javafx.scene.Parent;
@@ -124,6 +123,7 @@ public class LoginController {
 
     @FXML
     public void onLoginClick(ActionEvent event) {
+        if (btnLogin.isDisabled()) return;
         String username = txtUsername.getText().trim();
         String password = getCurrentPassword();
 
@@ -144,12 +144,21 @@ public class LoginController {
             return;
         }
 
-        // FIX C-05: dùng addEventListener("login", ...) thay vì setOnResponseReceived.
-        // Mỗi lần click "Đăng Nhập" đăng ký lại key "login" (ghi đè lần trước nếu có) —
-        // listener sẽ tự remove ngay sau khi nhận response đầu tiên.
+        if (!NetworkClient.getInstance().isConnected()) {
+            NotificationService.get().error(ControllerResponses.CONNECTION_ERROR, rootPane);
+            return;
+        }
+        btnLogin.setDisable(true);
         NetworkClient.getInstance().addEventListener("login", response -> {
             Platform.runLater(() -> {
+                if (!btnLogin.isDisable() || !ControllerResponses.isAuthReply(response, User.class)) return;
                 NetworkClient.getInstance().removeEventListener("login");
+                btnLogin.setDisable(false);
+                String msg = response.getMessage();
+                if (ControllerResponses.connectionFailed(msg)) {
+                    NotificationService.get().error(ControllerResponses.CONNECTION_ERROR, rootPane);
+                    return;
+                }
                 if (response.getStatus() == StatusType.SUCCESS) {
                     try {
                         User userFromServer = (User) response.getData();
@@ -160,29 +169,18 @@ public class LoginController {
                         NotificationService.get().error("Lỗi nạp giao diện: " + e.getMessage(), rootPane);
                     }
                 } else {
-                    String msg = response.getMessage();
                     clearErrors();
-                    // Phân biệt loại lỗi để hiện đúng chỗ
-                    if (msg != null && (msg.toLowerCase().contains("không tồn tại")
-                            || msg.toLowerCase().contains("not found")
-                            || msg.toLowerCase().contains("không tìm thấy")
-                            || msg.toLowerCase().contains("user"))) {
-                        setFieldError(lblUsernameError, hboxUsername, "Tài khoản không tồn tại");
-                        NotificationService.get().error("❌ Tài khoản không tồn tại", rootPane);
-                    } else if (msg != null && msg.toLowerCase().contains("khóa")) {
-                        setFieldError(lblUsernameError, hboxUsername, "Tài khoản đã bị khóa");
-                        NotificationService.get().toast("🔒 Tài khoản đã bị khóa bởi Admin", NotificationType.ERROR, rootPane, 5);
-                    } else {
-                        setFieldError(lblPasswordError, hboxPassword, "Sai mật khẩu");
-                        NotificationService.get().error("❌ Sai mật khẩu. Vui lòng thử lại.", rootPane);
+                    if (msg == null || msg.isBlank()) msg = "Đăng nhập thất bại.";
+                    if (msg.toLowerCase().contains("sai mật khẩu")) {
+                        setFieldError(lblPasswordError, hboxPassword, msg);
+                    } else if (msg.toLowerCase().contains("khóa") || msg.toLowerCase().contains("không tồn tại")) {
+                        setFieldError(lblUsernameError, hboxUsername, msg);
                     }
+                    NotificationService.get().error(msg, rootPane);
                 }
             });
         });
-
-        UIUtils.showLoadingSpinner(rootPane, () ->
-                NetworkClient.getInstance().login(username, password)
-        );
+        NetworkClient.getInstance().login(username, password);
     }
 
     private void navigateToDashboard(ActionEvent event, User user) throws IOException {

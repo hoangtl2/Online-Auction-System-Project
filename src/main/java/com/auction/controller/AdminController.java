@@ -136,14 +136,16 @@ public class AdminController {
             Object data = response.getData();
             String msg  = response.getMessage();
 
+            boolean isBan = msg != null && msg.startsWith("Đã khóa tài khoản ");
+            boolean accountChanged = isBan || (msg != null && msg.startsWith("Đã mở khóa tài khoản "));
+
             // Nhận danh sách User
-            if ("Danh sách User".equals(msg) && data instanceof List) {
+            if (("Danh sách User".equals(msg) || accountChanged) && data instanceof List<?> list
+                    && (list.isEmpty() || list.get(0) instanceof User)) {
                 allUsers.setAll((List<User>) data);
                 updateStats();
-            }
-
-            // FIX: Nhận bất kỳ response nào có data là List<Auction> → cập nhật ngay
-            if (data instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Auction) {
+            } else if (!accountChanged && !"Danh sách User".equals(msg)
+                    && data instanceof List<?> list && (list.isEmpty() || list.get(0) instanceof Auction)) {
                 allAuctions.setAll((List<Auction>) data);
                 renderPendingList();
                 updateStats();
@@ -169,9 +171,7 @@ public class AdminController {
             }
 
             // Ban/Unban
-            if (msg != null && (msg.toLowerCase().contains("khoá") || msg.toLowerCase().contains("khóa")
-                    || msg.toLowerCase().contains("mở khóa") || msg.toLowerCase().contains("khoản"))) {
-                boolean isBan = !msg.toLowerCase().contains("mở");
+            if (accountChanged) {
                 setFeedback((isBan ? "🔒 " : "🔓 ") + msg, isBan ? "#e74c3c" : "#27ae60");
                 NotificationUtil.showToastOnWindow(
                         (isBan ? "🔒 " : "🔓 ") + msg,
@@ -179,12 +179,7 @@ public class AdminController {
                                 ? rootPane.getScene().getWindow() : null,
                         isBan ? "error" : "success"
                 );
-                // FIX: Nếu server trả về List<User> ngay trong response thì dùng luôn,
-                // không cần gửi thêm GET_USER_LIST
-                if (data instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof User) {
-                    allUsers.setAll((List<User>) data);
-                    updateStats();
-                } else {
+                if (!(data instanceof List<?>)) {
                     NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_USER_LIST, null));
                 }
             }
@@ -197,7 +192,10 @@ public class AdminController {
         } else {
             String msg = response.getMessage();
             setFeedback("❌ " + (msg != null ? msg : "Lỗi không xác định"), "#e74c3c");
-            // Fix #4: Hiển thị toast lỗi rõ ràng (ví dụ: phiên hết hạn khi duyệt)
+            if (response.getStatus() == StatusType.ERROR) {
+                renderPendingList();
+                if (auctionTable != null) auctionTable.refresh();
+            }
             NotificationUtil.showToastOnWindow(
                     "❌ " + (msg != null ? msg : "Lỗi không xác định"),
                     rootPane != null && rootPane.getScene() != null
@@ -225,7 +223,8 @@ public class AdminController {
                 .filter(a -> a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID).count();
 
         double revenue = allAuctions.stream()
-                .filter(a -> a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID)
+                .filter(a -> a.getHighestBidder() != null
+                        && (a.getStatus() == AuctionStatus.FINISHED || a.getStatus() == AuctionStatus.PAID))
                 .mapToDouble(Auction::getCurrentHighestBid).sum();
 
         // Navbar
@@ -555,8 +554,8 @@ public class AdminController {
         String query = txtUserSearch != null ? txtUserSearch.getText().trim().toLowerCase() : "";
         if (filteredUsers != null) {
             filteredUsers.setPredicate(u -> query.isEmpty()
-                    || u.getUserName().toLowerCase().contains(query)
-                    || u.getEmail().toLowerCase().contains(query));
+                    || (u.getUserName() != null && u.getUserName().toLowerCase().contains(query))
+                    || (u.getEmail() != null && u.getEmail().toLowerCase().contains(query)));
         }
     }
 
@@ -586,6 +585,7 @@ public class AdminController {
             stage.setWidth(_w);
             stage.setHeight(_h);
             stage.setX(_x);
+            stage.setY(_y);
         } catch (IOException e) { e.printStackTrace(); }
     }
 

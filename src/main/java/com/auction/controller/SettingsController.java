@@ -1,6 +1,7 @@
 package com.auction.controller;
 
 import com.auction.utils.UIUtils;
+import com.auction.utils.UserManager;
 import com.auction.client.NetworkClient;
 import com.auction.model.Bidder;
 import com.auction.model.Seller;
@@ -44,6 +45,8 @@ public class SettingsController {
 
     private static final String LISTENER_KEY = "settings";
     private User currentUser;
+    private enum Update { EMAIL, PASSWORD }
+    private Update pendingUpdate;
 
     @FXML
     public void initialize() {
@@ -83,39 +86,62 @@ public class SettingsController {
                 if (response == null) return;
                 if (UIUtils.handleForceLogout(response, currentUser, rootPane,
                         () -> NetworkClient.getInstance().removeEventListener(LISTENER_KEY))) return;
+                String msg = response.getMessage();
+                if (ControllerResponses.connectionFailed(msg)) pendingUpdate = null;
                 if (UIUtils.handleConnectionEvent(response, rootPane, null)) return;
 
-                if (response.getStatus() == StatusType.SUCCESS) {
-                    if (response.getData() instanceof User updatedUser) {
-                        AppContext.setCurrentUser(updatedUser);
-                        currentUser = updatedUser;
-                        if (lblEmail != null) lblEmail.setText(currentUser.getEmail());
-                        // Cập nhật avatar initials sau khi đổi tên (nếu có)
-                        if (lblAvatarInitials != null)
-                            lblAvatarInitials.setText(currentUser.getUserName().substring(0,1).toUpperCase());
+                if (ControllerResponses.isBalanceUpdate(msg)) {
+                    String[] parts = msg.split("\\|", 2);
+                    if (parts.length == 2 && currentUser.getUserName().equals(parts[1])
+                            && response.getData() instanceof Double bal) {
+                        if (currentUser instanceof Bidder bidder) bidder.setBalance(bal);
+                        else if (currentUser instanceof Seller seller) seller.setBalance(bal);
+                        if (lblBalance != null) lblBalance.setText(CurrencyFormatter.format(bal));
                     }
-                    NotificationUtil.showToast(response.getMessage(), rootPane, "success");
-                } else {
-                    NotificationUtil.showToast(response.getMessage(), rootPane, "error");
+                    return;
                 }
+                if (pendingUpdate == null || ControllerResponses.isIgnoredBroadcast(msg)) return;
+                if (response.getStatus() != StatusType.SUCCESS) {
+                    if (response.getData() != null) return;
+                    pendingUpdate = null;
+                    NotificationUtil.showToast(msg, rootPane, "error");
+                    return;
+                }
+                if (!(response.getData() instanceof User updatedUser)
+                        || !currentUser.getUserName().equals(updatedUser.getUserName())) return;
+
+                AppContext.setCurrentUser(updatedUser);
+                currentUser = updatedUser;
+                if (lblEmail != null) lblEmail.setText(currentUser.getEmail());
+                if (pendingUpdate == Update.EMAIL) {
+                    txtNewEmail.clear();
+                } else {
+                    txtCurrentPassword.clear();
+                    txtNewPassword.clear();
+                    txtConfirmNewPassword.clear();
+                }
+                pendingUpdate = null;
+                NotificationUtil.showToast(msg, rootPane, "success");
             });
         });
     }
 
     @FXML
     public void onUpdateEmailClick(ActionEvent event) {
+        if (pendingUpdate != null) return;
         String newEmail = txtNewEmail != null ? txtNewEmail.getText().trim() : "";
-        if (newEmail.isEmpty() || !newEmail.contains("@")) {
+        if (!UserManager.isValidEmail(newEmail)) {
             NotificationUtil.showToast("Email không hợp lệ!", rootPane, "warning");
             return;
         }
+        pendingUpdate = Update.EMAIL;
         ProfileUpdatePayload payload = new ProfileUpdatePayload(currentUser.getUserName(), newEmail, null, null);
         NetworkClient.getInstance().sendRequest(new Request(ActionType.UPDATE_PROFILE, payload));
-        if (txtNewEmail != null) txtNewEmail.clear();
     }
 
     @FXML
     public void onChangePasswordClick(ActionEvent event) {
+        if (pendingUpdate != null) return;
         String currentPass = txtCurrentPassword != null ? txtCurrentPassword.getText() : "";
         String newPass = txtNewPassword != null ? txtNewPassword.getText() : "";
         String confirmPass = txtConfirmNewPassword != null ? txtConfirmNewPassword.getText() : "";
@@ -133,12 +159,9 @@ public class SettingsController {
             return;
         }
 
+        pendingUpdate = Update.PASSWORD;
         ProfileUpdatePayload payload = new ProfileUpdatePayload(currentUser.getUserName(), null, currentPass, newPass);
         NetworkClient.getInstance().sendRequest(new Request(ActionType.UPDATE_PROFILE, payload));
-
-        if (txtCurrentPassword != null) txtCurrentPassword.clear();
-        if (txtNewPassword != null) txtNewPassword.clear();
-        if (txtConfirmNewPassword != null) txtConfirmNewPassword.clear();
     }
 
     @FXML
