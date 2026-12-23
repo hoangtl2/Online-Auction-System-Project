@@ -75,12 +75,24 @@ public class AuctionManager {
             throw new IllegalArgumentException("Thời gian kết thúc phiên đấu giá phải sau thời gian bắt đầu!");
         }
 
-        if (item.getStartingPrice() < 0) {
-            throw new IllegalArgumentException("Giá khởi điểm của sản phẩm không được âm!");
+        if (!end.isAfter(LocalDateTime.now())) {
+            throw new IllegalArgumentException("Thời gian kết thúc phiên đấu giá phải sau thời điểm hiện tại!");
+        }
+
+        String itemName = item.getNameItem();
+        if (itemName == null || itemName.isBlank()) {
+            throw new IllegalArgumentException("Tên sản phẩm đấu giá không được để trống!");
+        }
+
+        double startingPrice = item.getStartingPrice();
+        if (!Double.isFinite(startingPrice) || startingPrice <= 0) {
+            throw new IllegalArgumentException("Giá khởi điểm của sản phẩm phải là số hữu hạn lớn hơn 0!");
         }
 
         Auction newAuction = new Auction(item, seller, start, end);
-        getDAO().save(newAuction);
+        if (!getDAO().save(newAuction)) {
+            throw new IllegalStateException("Không thể lưu phiên đấu giá mới!");
+        }
         return newAuction;
     }
 
