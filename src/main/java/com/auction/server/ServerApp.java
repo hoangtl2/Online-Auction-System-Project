@@ -54,6 +54,17 @@ public class ServerApp {
     // FIX BUG #2: Map lưu ScheduledFuture cho từng auction để cancel + reschedule khi endTime đổi
     private static final ConcurrentHashMap<String, ScheduledFuture<?>> autoCloseTasks = new ConcurrentHashMap<>();
 
+    static void rebindLoadedReferences() {
+        for (Auction auction : AuctionManager.getInstance().getAllAuctions()) {
+            auction.rebindUsers(username -> UserManager.getInstance().getUser(username));
+        }
+        for (User user : UserManager.getInstance().getAllUsers()) {
+            if (user instanceof Bidder bidder) {
+                bidder.rebindAuctions(id -> AuctionManager.getInstance().getAuctionById(id));
+            }
+        }
+    }
+
     public static void main(String[] args) {
         System.out.println("🚀 Đang khởi động Server Đấu Giá...");
 
@@ -62,6 +73,7 @@ public class ServerApp {
         // 1. Tải dữ liệu từ file vào RAM
         userDAO.loadDataFromFile();
         auctionDAO.loadDataFromFile();
+        rebindLoadedReferences();
         System.out.println("📦 Dữ liệu đã được nạp lên bộ nhớ hoàn tất.");
 
         // FIX: Sau khi load, schedule auto-close cho các RUNNING auctions còn lại

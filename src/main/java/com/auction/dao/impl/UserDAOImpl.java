@@ -60,9 +60,8 @@ public class UserDAOImpl implements IGenericDAO<User> {
 
     @Override
     public boolean delete(String id) {
-        List<User> allUsers = UserManager.getInstance().getAllUsers();
-        boolean removed = allUsers.removeIf(u -> u.getId().equals(id));
-        if (removed) {
+        User user = UserManager.getInstance().getUserById(id);
+        if (user != null && UserManager.getInstance().removeUser(user.getUserName())) {
             return saveDataToFile();
         }
         return false;

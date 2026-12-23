@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 public class Auction extends Entity implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -87,6 +88,50 @@ public class Auction extends Entity implements Serializable {
             auction.bidHistory.add(new BidTransaction(auction, bid.bidder().asBidder(), bid.amount(), bid.time()));
         }
         return auction;
+    }
+
+    public synchronized void rebindUsers(Function<String, User> userByUsername) {
+        if (userByUsername == null) {
+            return;
+        }
+        if (seller != null && userByUsername.apply(seller.getUserName()) instanceof Seller managedSeller) {
+            seller = managedSeller;
+        }
+        if (highestBidder != null && userByUsername.apply(highestBidder.getUserName()) instanceof Bidder managedBidder) {
+            highestBidder = managedBidder;
+        }
+
+        List<AutoBidRule> rules = new ArrayList<>(autoBidRules.size());
+        boolean rulesChanged = false;
+        for (AutoBidRule rule : autoBidRules) {
+            Bidder bidder = rule.getBidder();
+            if (bidder != null && userByUsername.apply(bidder.getUserName()) instanceof Bidder managedBidder
+                    && managedBidder != bidder) {
+                rule = new AutoBidRule(managedBidder, rule.getMaxBid(), rule.getIncrement(),
+                        rule.getRegisterTime(), rule.isActive());
+                rulesChanged = true;
+            }
+            rules.add(rule);
+        }
+        if (rulesChanged) {
+            autoBidRules.clear();
+            autoBidRules.addAll(rules);
+        }
+
+        List<BidTransaction> bids = new ArrayList<>(bidHistory.size());
+        boolean bidsChanged = false;
+        for (BidTransaction tx : bidHistory) {
+            Bidder bidder = tx.getBidder();
+            if (bidder != null && userByUsername.apply(bidder.getUserName()) instanceof Bidder managedBidder) {
+                tx = new BidTransaction(this, managedBidder, tx.getBidAmount(), tx.getTimestamp());
+                bidsChanged = true;
+            }
+            bids.add(tx);
+        }
+        if (bidsChanged) {
+            bidHistory.clear();
+            bidHistory.addAll(bids);
+        }
     }
 
     public synchronized void processBid(BidTransaction transaction) throws AuctionException {
