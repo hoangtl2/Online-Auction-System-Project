@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.protocol.ActionType;
@@ -125,6 +126,12 @@ public class AdminController {
 
     @SuppressWarnings("unchecked")
     private void handleResponse(Response response) {
+        if (response == null) return;
+        if (UIUtils.handleConnectionEvent(response, rootPane, () -> {
+            NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_USER_LIST, null));
+            NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null));
+        })) return;
+
         if (response.getStatus() == StatusType.SUCCESS) {
             Object data = response.getData();
             String msg  = response.getMessage();
@@ -566,7 +573,7 @@ public class AdminController {
     // FIX: removeEventListener thay vì removeOnResponseReceived
     @FXML
     public void onLogoutClick(ActionEvent event) {
-        NetworkClient.getInstance().removeEventListener(LISTENER_KEY);
+        NetworkClient.getInstance().removeAllListeners();
         AppContext.logout();
         try {
             Parent root = FXMLLoader.load(getClass().getResource("/com/auction/view/Login.fxml"));

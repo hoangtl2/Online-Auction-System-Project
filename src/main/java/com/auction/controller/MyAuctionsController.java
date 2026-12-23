@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.protocol.ActionType;
@@ -75,6 +76,11 @@ public class MyAuctionsController {
         // Subscribe server updates
         NetworkClient.getInstance().addEventListener(LISTENER_KEY, response -> {
             Platform.runLater(() -> {
+                if (response == null) return;
+                if (UIUtils.handleForceLogout(response, currentUser, rootPane, this::cleanup)) return;
+                if (UIUtils.handleConnectionEvent(response, rootPane,
+                        () -> NetworkClient.getInstance().sendRequest(new Request(ActionType.GET_AUCTION_LIST, null)))) return;
+
                 if (response.getStatus() == StatusType.SUCCESS
                         && response.getData() instanceof List<?> list
                         && (list.isEmpty() || list.get(0) instanceof Auction)) {

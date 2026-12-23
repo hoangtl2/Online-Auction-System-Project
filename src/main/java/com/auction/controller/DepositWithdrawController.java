@@ -1,5 +1,6 @@
 package com.auction.controller;
 
+import com.auction.utils.UIUtils;
 import com.auction.client.NetworkClient;
 import com.auction.model.*;
 import com.auction.protocol.ActionType;
@@ -97,6 +98,11 @@ public class DepositWithdrawController {
     // ─── Xử lý Response từ Server ────────────────────────────────────────────
 
     private void handleNetworkResponse(com.auction.protocol.Response response) {
+        if (response == null) return;
+        if (UIUtils.handleForceLogout(response, currentUser, rootPane,
+                () -> NetworkClient.getInstance().removeEventListener(LISTENER_KEY))) return;
+        if (UIUtils.handleConnectionEvent(response, rootPane, null)) return;
+
         String msg = response.getMessage();
         // Bỏ qua mọi broadcast không liên quan
         if (isIgnoredBroadcast(msg)) return;
